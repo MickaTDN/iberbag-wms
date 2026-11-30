@@ -1,13 +1,16 @@
 """Fictitious package/coexistence tests; never installs system components."""
 import importlib.util
+import hashlib
 import json
 from pathlib import Path
+import struct
 from types import SimpleNamespace
 import pytest
 
 ROOT=Path(__file__).resolve().parent.parent
 spec=importlib.util.spec_from_file_location('ensemble',ROOT/'windows/assistente.py')
 a=importlib.util.module_from_spec(spec);spec.loader.exec_module(a)
+from windows import postgres_preflight as pg
 
 
 def settings(**changes):
@@ -52,7 +55,6 @@ def test_ensemble_install_never_repairs_deletes_or_touches_other_services(tmp_pa
 
 def test_ensemble_package_manifest_detects_tampering_and_traversal(tmp_path):
     p=tmp_path/'payload.txt';p.write_bytes(b'FICTITIOUS')
-    import hashlib
     manifest=dict(mode='homologacao',commit='a'*40,files={'payload.txt':hashlib.sha256(p.read_bytes()).hexdigest()})
     target=tmp_path/'MANIFEST.json';target.write_text(json.dumps(manifest))
     assert a.verify_bundle(tmp_path)['mode']=='homologacao'
@@ -71,10 +73,121 @@ def test_ensemble_build_allowlist_excludes_untracked_secrets(tmp_path):
         names=z.namelist()
         assert 'MANIFEST.json' in names and 'INSTALAR_DDN_ENSAIO.bat' in names
         assert 'iberbag/pwa/manifest.webmanifest' in names and 'iberbag/pwa/icon-192.png' in names
+        manifest = json.loads(z.read('MANIFEST.json'))
+        sql_resources = {path.relative_to(ROOT).as_posix() for path in
+                         (ROOT / 'migrations' / 'versions').glob('ddn_*.sql')}
+        assert len(sql_resources) >= 16
+        assert {name for name in names if name.endswith('.sql')} == sql_resources
+        for name in sql_resources | {'migrations/published_sha256.json', 'migrations/script.py.mako',
+                                     'windows/postgres_preflight.py'}:
+            assert manifest['files'][name] == hashlib.sha256(z.read(name)).hexdigest()
         assert json.loads(z.read('DDN_ENSAIO.json')) == settings()
         assert not any(n.endswith(('.db','.xlsm','.xlsx','.pem','.key','.env')) or n.startswith(('tests/','.git/')) for n in names)
         z.extractall(tmp_path/'extracted')
     a.verify_bundle(tmp_path/'extracted')
+
+
+@pytest.mark.parametrize('case', ['approved', 'changed', 'extra', 'missing', 'wrong-architecture'])
+def test_postgres_preflight_reconciles_every_approved_file(tmp_path, case):
+    distribution = tmp_path / 'components' / 'postgres'
+    (distribution / 'bin').mkdir(parents=True)
+    header = bytearray(80)
+    header[:2] = b'MZ'
+    struct.pack_into('<I4x4sH', header, 60, 68, b'PE\0\0', 0x14C if case == 'wrong-architecture' else 0x8664)
+    for relative in pg.REQUIRED:
+        (distribution / relative).write_bytes(header)
+    library = distribution / 'bin' / 'fictional.dll'
+    library.write_bytes(b'FICTIONAL')
+    files = {path.relative_to(tmp_path).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+             for path in (distribution / 'bin').iterdir()}
+    (tmp_path / 'DDN_POSTGRES_APPROVED.json').write_text(json.dumps({
+        'version': '17.12', 'origin': 'https://get.enterprisedb.com/postgresql-17.12-test.zip', 'files': files,
+    }))
+    if case == 'changed':
+        library.write_bytes(b'ALTERED')
+    elif case == 'extra':
+        library.with_name('unapproved.dll').touch()
+    elif case == 'missing':
+        library.unlink()
+    if case == 'approved':
+        assert pg.approved_distribution(tmp_path) == (distribution, '17.12')
+    else:
+        with pytest.raises(ValueError):
+            pg.approved_distribution(tmp_path)
+
+
+@pytest.mark.parametrize('code,valid,expected', [
+    (0, True, 0), (1638, True, 0), (0x80070666, False, None),
+    (3010, False, 2), (1641, False, 2), (0x80070BC2, False, 2),
+    (20, False, None), (21, False, None), (1603, False, None),
+])
+def test_runtime_requires_success_and_rechecks_or_requests_restart(tmp_path, monkeypatch, code, valid, expected):
+    monkeypatch.setattr(pg, 'approved_distribution', lambda root: (root, '17.12'))
+    monkeypatch.setattr(pg, 'system_environment', lambda: (tmp_path, {}))
+    runtime = iter([None, '14.50.0' if valid else None])
+    probes = []
+    def probe(*args):
+        probes.append(args)
+        return [] if valid and len(probes) == 2 else ['postgres.exe']
+    monkeypatch.setattr(pg, 'installed_runtime', lambda: next(runtime))
+    monkeypatch.setattr(pg, 'missing_postgres_dependencies', probe)
+    actions = []
+    def install(source, *args):
+        actions.append(source)
+        return code
+    monkeypatch.setattr(pg, 'install_runtime', install)
+    answers = iter(['vc_redist.x64.exe', 'INSTALAR VC X64'])
+    monkeypatch.setattr('builtins.input', lambda prompt: next(answers))
+    if expected is None:
+        with pytest.raises(ValueError):
+            pg.preflight(tmp_path, check_only=False)
+    else:
+        assert pg.preflight(tmp_path, check_only=False) == expected
+    assert actions == [Path('vc_redist.x64.exe')]
+    assert len(probes) == (2 if valid else 1)
+
+
+@pytest.mark.parametrize('mode', ['skip-install', 'check-only', 'decline'])
+def test_runtime_is_not_installed_without_approval(tmp_path, monkeypatch, mode):
+    monkeypatch.setattr(pg, 'approved_distribution', lambda root: (root, '17.12'))
+    monkeypatch.setattr(pg, 'system_environment', lambda: (tmp_path, {}))
+    monkeypatch.setattr(pg, 'installed_runtime', lambda: '14.50.0' if mode == 'skip-install' else None)
+    monkeypatch.setattr(pg, 'missing_postgres_dependencies', lambda *args: [])
+    monkeypatch.setattr(pg, 'install_runtime', lambda *args: pytest.fail('installer called without approval'))
+    answers = iter(['vc_redist.x64.exe', 'CANCELAR'] if mode == 'decline' else [])
+    monkeypatch.setattr('builtins.input', lambda prompt: next(answers))
+    if mode == 'check-only':
+        with pytest.raises(ValueError, match='Pré-requisito'):
+            pg.preflight(tmp_path, check_only=True)
+    else:
+        assert pg.preflight(tmp_path, check_only=False) == (0 if mode == 'skip-install' else 1)
+
+
+@pytest.mark.parametrize('code,output,missing', [
+    (0, b'example (PostgreSQL) 17.12\r\n', False),
+    (-1073741515, b'', True),
+    (0, b'example (PostgreSQL) 17.120\r\n', None),
+    (1, b'example (PostgreSQL) 17.12\r\n', None),
+])
+def test_postgres_version_probe_validates_exit_and_exact_version(tmp_path, monkeypatch, code, output, missing):
+    modes = []
+    def set_error_mode(value):
+        modes.append(value)
+        return 0
+    monkeypatch.setattr(pg.ctypes, 'windll', SimpleNamespace(kernel32=SimpleNamespace(SetErrorMode=set_error_mode)),
+                        raising=False)
+    def run(args, **options):
+        assert args[1:] == ['--version'] and Path(args[0]).is_relative_to(tmp_path)
+        assert options['env'] == {} and options['cwd'] == tmp_path / 'bin'
+        return SimpleNamespace(returncode=code, stdout=output)
+    monkeypatch.setattr(pg.subprocess, 'run', run)
+    if missing is None:
+        with pytest.raises(ValueError):
+            pg.missing_postgres_dependencies(tmp_path, '17.12', {})
+    else:
+        assert set(pg.missing_postgres_dependencies(tmp_path, '17.12', {})) == (
+            {Path(relative).name for relative in pg.REQUIRED} if missing else set())
+    assert modes == [0x8003, 0]
 
 
 def test_ensemble_menu_uses_only_dedicated_test_target(monkeypatch):

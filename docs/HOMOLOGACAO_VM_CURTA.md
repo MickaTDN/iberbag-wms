@@ -48,7 +48,77 @@ senhas/comandos de fornecedor. Checklist obrigatória antes de GESTAO_DDN → 7:
 este PR não adiciona um initdb/SQL automático sobre recursos existentes. A lista acima
 reduz a execução a pontos verificáveis, sem eliminar controlos de segurança.
 
-## C. VM limpa, depois VM com GVA
+## C. Retomar a VM do pacote 236c528f
+
+1. Identificar a instância DDN pelo inventário do ensaio (pasta, portas, contas,
+   serviços, ACL e `system_identifier`). Parar apenas a aplicação e o HTTPS DDN
+   se já estiverem ativos. Preservar a distribuição PostgreSQL aprovada, WinSW,
+   Caddy, Program Files, ProgramData, a configuração local, certificados, credenciais
+   e o ambiente anterior. Usar snapshot consistente e backup privado cifrado com
+   restauro reconciliado noutra base DDN vazia antes de qualquer escrita em base
+   existente. Se a preparação falhou antes de haver esquema compatível com a
+   ferramenta de backup, pedir à equipa técnica cópia PostgreSQL e ensaio de
+   restauro adequados a esse estado antes de avançar. A GVA fica fora do procedimento.
+2. Verificar o SHA-256, `COMMIT.txt` e a execução de Actions do ZIP corrigido.
+   Extrair numa pasta DDN nova e protegida contra escrita por terceiros. Em
+   `INSTALAR_DDN_ENSAIO.bat → 2` verificar manifesto e inventário. A porta PG
+   ocupada deve corresponder ao cluster DDN já identificado. Para preparar só
+   as dependências offline no novo caminho, usar a opção **4** (cria uma venv
+   nova no destino final), pois a opção **1** recusa portas em uso. Rever e
+   transportar apenas a configuração DDN local necessária, caso use portas
+   próprias. Não mover venvs nem copiar por cima do pacote antigo ou dos serviços.
+3. Na opção **8 do bootstrap**, indicar a pasta DDN existente que contém
+   `DDN_POSTGRES_APPROVED.json` e `components/postgres`. Manter os binários e a
+   aprovação anterior se os hashes e versões corresponderem. Esta opção só
+   verifica a distribuição, o runtime e a execução de `--version`; não liga
+   à base, não inicia serviços e não executa `initdb`. Se já passou com o runtime
+   instalado, prosseguir sem reinstalar. Se faltar o runtime ou ocorrer
+   `0xC0000135`, seguir o [download oficial Microsoft x64](https://aka.ms/vc14/vc_redist.x64.exe).
+   Confirmar `INSTALAR VC X64` e UAC apenas numa janela de manutenção aprovada:
+   o runtime é partilhado pelo Windows. O assistente exige Authenticode válido,
+   editor Microsoft e identidade do produto x64. Códigos 3010/1641 obrigam a
+   parar e reiniciar com autorização antes de voltar a verificar. Outras falhas
+   exigem diagnóstico; não copiar DLL avulsa nem alterar binários, AV ou políticas.
+4. Com a aplicação DDN parada e o PostgreSQL DDN acessível em loopback, ligar com
+   o `psql.exe` aprovado a `ddn_wms_ensaio_test`, conta `ddn_wms_owner` e porta DDN
+   confirmada (por omissão 55433). Usar argumentos explícitos `-X -W -h 127.0.0.1
+   -p 55433 -U ddn_wms_owner -d ddn_wms_ensaio_test` ajustando a porta e mantendo
+   a política TLS DDN aprovada. Usar terminal de manutenção com as variáveis
+   libpq previamente verificadas, sem credenciais, rotas ou serviços herdados.
+   A palavra-passe é pedida pelo cliente. Confirmar o destino antes de continuar:
+
+   ```sql
+   BEGIN READ ONLY;
+   SELECT current_database(), current_user, inet_server_addr(), inet_server_port();
+   SELECT current_schema(), to_regclass('alembic_version'), to_regclass('app_config');
+   SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY 1;
+   ROLLBACK;
+   ```
+
+   Quando existirem as tabelas correspondentes, consultar ainda em transação
+   de leitura `SELECT version_num FROM alembic_version;` e
+   `SELECT value FROM app_config WHERE key = 'warehouse_layout_seeded_vba' AND context_id = 1;`.
+   Registar todas as heads, sem publicar credenciais ou dados.
+5. Se o rollback deixou o esquema DDN sem tabelas, confirmar novamente a
+   instância e só então usar a opção **3 do bootstrap → 8 do menu WMS** com
+   `DDN ISOLADO` e `VAZIA`. Confirmar `ddn_0022`, marcador do catálogo `1`
+   e os cinco contextos, incluindo NKT/Escapães. Se já estiver em `ddn_0022`
+   com catálogo inicializado, avançar para as verificações de contas e health
+   sem repetir a preparação. Se o catálogo estiver em falta, parar para rever
+   o estado dos dados e autorizar separadamente a inicialização. Numa revisão
+   anterior reconhecida, seguir a prévia (**10**) e o procedimento de atualização
+   (**11**) com servidor WMS parado, backup/restauro comprovados e confirmação
+   explícita. Em estado sem versão com tabelas, versões inesperadas ou progresso
+   parcial incoerente, parar para diagnóstico. Não usar `stamp`, SQL manual para
+   corrigir a versão, remoção de schema, nova criação de roles ou `initdb`.
+6. Confirmar grants e `validate_runtime`. Criar administrador fictício pela
+   opção **9** só se ainda não existir. Se o SCM já estiver provisionado ou
+   estiver em estado parcial, manter serviços, contas, ACL, diário e segredos.
+   Continuar com atualização técnica revista separadamente antes de mudar
+   caminhos ou substituir código protegido. A gestão recusa adotar ou
+   reinstalar silenciosamente recursos existentes.
+
+## D. VM limpa, depois VM com GVA
 
 | Passo | Execução | Esperado / prova |
 |---|---|---|

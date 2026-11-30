@@ -162,14 +162,16 @@ def run_menu(root=ROOT):
         raise ValueError('Escolha primeiro Instalar dependências.')
     settings = load_settings(root)
     env = isolated_environment()
-    env.update(DDN_TEST_PG_PORT=str(settings['postgres']), DDN_TEST_HTTP_PORT=str(settings['http']))
+    # Published migrations include UTF-8 SQL resources read with the Python default encoding.
+    env.update(DDN_TEST_PG_PORT=str(settings['postgres']), DDN_TEST_HTTP_PORT=str(settings['http']),
+               PYTHONUTF8='1')
     # Existing assistant asks credentials via getpass; none stored or passed in argv.
     subprocess.run([str(python), '-m', 'iberbag.windows_menu', '--isolated-ensemble'], cwd=root, env=env, check=True)
 
 
 def main():
     print('DDN WMS — ENSAIO. Produção indisponível. Não altera serviços GVA.')
-    print('1 Instalar dependências locais\n2 Verificar pacote/portas/serviços (leitura)\n3 Assistente WMS existente\n4 Reparar dependências sem apagar\n5 Procedimento técnico PostgreSQL/serviços/HTTPS\n6 Criar atalho pessoal do assistente\n7 Importar distribuicao PostgreSQL oficial (previa/aprovacao)\n0 Sair')
+    print('1 Instalar dependências locais\n2 Verificar pacote/portas/serviços (leitura)\n3 Assistente WMS existente\n4 Reparar dependências sem apagar\n5 Procedimento técnico PostgreSQL/serviços/HTTPS\n6 Criar atalho pessoal do assistente\n7 Importar distribuicao PostgreSQL oficial (previa/aprovacao)\n8 Validar PostgreSQL e pré-requisito Visual C++ x64\n0 Sair')
     choice = input('Opção: ').strip()
     try:
         if choice == '1': install()
@@ -192,6 +194,14 @@ def main():
             destination = input('Pasta NOVA de staging (vazio = apenas prévia): ').strip().strip('"')
             if destination: args += ['--output', destination]
             subprocess.run(args, env=isolated_environment(), check=True)
+        elif choice == '8':
+            verify_bundle()
+            check_windows11()
+            approved = input('Pasta DDN com DDN_POSTGRES_APPROVED.json: ').strip().strip('"')
+            if not approved:
+                return 1
+            return subprocess.call([sys.executable, '-I', '-B', str(ROOT / 'windows' / 'postgres_preflight.py'),
+                                    '--root', approved], env=isolated_environment())
         elif choice == '6':
             verify_bundle()
             subprocess.run(['powershell.exe', '-NoProfile', '-File', str(ROOT / 'windows' / 'atalho_assistente.ps1')], check=True)

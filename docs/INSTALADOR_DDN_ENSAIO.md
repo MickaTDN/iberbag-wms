@@ -37,6 +37,13 @@ em `DDN_LOCAL.json`, não apenas aos defaults. Nunca reconfigurar a GVA para abr
 
 ## Preparação técnica ainda obrigatória
 
+Depois de aprovar a distribuição PostgreSQL oficial, usar a **opção 8 do
+bootstrap** para validar os executáveis e o Microsoft Visual C++ Redistributable
+x64. A instalação assistida do runtime partilhado pede consentimento e UAC,
+verifica Authenticode e indica quando é preciso reiniciar. Se estiver a retomar
+uma VM, seguir a secção C de `ROTEIRO_VM.txt` antes da **opção 8 do menu WMS**,
+que prepara o esquema da base.
+
 Antes da opção **3**, a equipa técnica deve preparar uma instância PostgreSQL 17
 **dedicada**, em loopback, porta 55433 (ou outra porta DDN comprovadamente livre),
 sem alterar cluster, serviços, contas, configurações ou dados da GVA. Não se suporta

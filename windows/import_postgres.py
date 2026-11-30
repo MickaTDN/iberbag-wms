@@ -8,6 +8,12 @@ MAX_EXPANDED=3*1024**3
 REQUIRED={'bin/postgres.exe','bin/pg_ctl.exe','bin/pg_controldata.exe','bin/initdb.exe','bin/psql.exe'}
 
 
+def validate_x64(header):
+    if len(header)<64 or header[:2]!=b'MZ':raise ValueError('Executável PE inválido')
+    offset=struct.unpack_from('<I',header,60)[0]
+    if offset+6>len(header) or header[offset:offset+4]!=b'PE\0\0' or struct.unpack_from('<H',header,offset+4)[0]!=0x8664:raise ValueError('Exige distribuição Windows x64')
+
+
 def analyse(snapshot,origin,version,expected):
     url=urlsplit(origin)
     if url.scheme!='https' or url.hostname not in {'get.enterprisedb.com','www.enterprisedb.com','ftp.postgresql.org'} or url.username or url.password or url.query or url.fragment:
@@ -52,9 +58,7 @@ def analyse(snapshot,origin,version,expected):
                     if count>item.file_size:raise ValueError('Estrutura ZIP divergente')
             if count!=item.file_size:raise ValueError('Quantidade de bytes divergente')
             if relative in REQUIRED:
-                if len(header)<64 or header[:2]!=b'MZ':raise ValueError('Executável PE inválido')
-                offset=struct.unpack_from('<I',header,60)[0]
-                if offset+6>len(header) or header[offset:offset+4]!=b'PE\0\0' or struct.unpack_from('<H',header,offset+4)[0]!=0x8664:raise ValueError('Exige distribuição Windows x64')
+                validate_x64(header)
             rows.append(dict(path='components/postgres/'+relative,sha256=h.hexdigest(),size=count,source=raw))
     if not REQUIRED.issubset({r['path'].removeprefix('components/postgres/') for r in rows}):raise ValueError('Ferramentas PostgreSQL obrigatórias em falta')
     return dict(origin=origin,version=version,archive_sha256=digest.hexdigest(),files={r['path']:r['sha256'] for r in rows},entries=rows,expanded_bytes=expanded)

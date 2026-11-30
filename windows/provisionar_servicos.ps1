@@ -70,6 +70,14 @@ try {
     $postgres=Join-Path $Root 'components\postgres\bin\postgres.exe'
     $pgctl=Join-Path $Root 'components\postgres\bin\pg_ctl.exe'
     foreach($file in @('components/postgres/bin/postgres.exe','components/postgres/bin/pg_ctl.exe')){if(-not $approval.files.PSObject.Properties[$file]){Stop-DDNInstall 'DDN_PG_HASH_MISSING'}}
+    $python=Join-Path $Root '.ddn-venv\Scripts\python.exe'
+    $active=Join-Path $Root 'DDN_ACTIVE_ENV.json'
+    if(Test-Path -LiteralPath $active){$v=(Read-DDNJson $active).environment;if($v -notmatch '^\.ddn-envs/env-[a-f0-9]{32}$'){Stop-DDNInstall 'DDN_ENV'};$python=Join-Path $Root ($v+'\Scripts\python.exe')}
+    Assert-Protected $python
+    $signature=Get-AuthenticodeSignature -LiteralPath $python
+    if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Python Software Foundation'){Stop-DDNInstall 'DDN_PYTHON_SIGNATURE'}
+    & $python -I -B (Join-Path $PSScriptRoot 'postgres_preflight.py') --root $Root --check-only
+    if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_PG_PREREQUISITE'}
     $data=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'DDNWMS-Ensaio'
     Assert-Protected $data
     $pgdata=Join-Path $data 'postgres'
@@ -96,12 +104,6 @@ try {
     $networkPath=Join-Path $Root 'DDN_HTTPS.json';Assert-Protected $networkPath
     $network=Read-DDNJson $networkPath
     if($network.hostname -notmatch '^[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?$'){Stop-DDNInstall 'DDN_DNS'}
-    $python=Join-Path $Root '.ddn-venv\Scripts\python.exe'
-    $active=Join-Path $Root 'DDN_ACTIVE_ENV.json'
-    if(Test-Path -LiteralPath $active){$v=(Read-DDNJson $active).environment;if($v -notmatch '^\.ddn-envs/env-[a-f0-9]{32}$'){Stop-DDNInstall 'DDN_ENV'};$python=Join-Path $Root ($v+'\Scripts\python.exe')}
-    Assert-Protected $python
-    $signature=Get-AuthenticodeSignature -LiteralPath $python
-    if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Python Software Foundation'){Stop-DDNInstall 'DDN_PYTHON_SIGNATURE'}
     if((Read-Host 'Instalar e iniciar SO DDN, cluster/base ficticia e certificados DDN comprovados? Escreva INSTALAR SERVICOS DDN') -cne 'INSTALAR SERVICOS DDN'){exit 0}
     foreach($path in @((Join-Path $Root 'services'),(Join-Path $data 'secrets'),(Join-Path $data 'wms-tmp'),(Join-Path $data 'logs'))){if(Test-Path -LiteralPath $path){Stop-DDNInstall 'DDN_EXISTING_RESOURCE'}}
     Write-DDNNew $journal ((@{status='installing';id=[Guid]::NewGuid().ToString();created_utc=[DateTime]::UtcNow.ToString('o');names=$names})|ConvertTo-Json)

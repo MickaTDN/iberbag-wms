@@ -1,0 +1,143 @@
+# PR #41 — roteiro curto Windows 11 / VirtualBox
+
+**Estado: ensaio físico pendente. Não produção; Draft.** Usar só dados fictícios.
+Os testes SCM do runner Windows não são este ensaio nem instalação completa PG/TLS.
+
+## A. Fornecer PostgreSQL sem mirrors nem binários GVA
+
+1. Técnico descarrega o ZIP Windows x64 de PostgreSQL 17 do canal oficial EDB indicado
+   em `SCM_E_CREDENCIAIS_WINDOWS.md`, por um navegador autorizado se o download automático
+   devolver 403. Obter SHA-256 por canal independente do ficheiro local e registar a
+   versão exata/URL. Sem prova de origem/hash, parar; não calcular hash local e apresentá-lo
+   como prova independente, não copiar a instalação GVA, não renomear conteúdo contraditório.
+2. No pacote, duplo clique em INSTALAR_DDN_ENSAIO.bat → opção **7** e preencher
+   ZIP/URL/versão/hash aprovados; destino vazio faz só prévia. Alternativa técnica: executar
+   com Python 3.12 o importador **windows/import_postgres.py** com
+   `--archive <ZIP oficial> --origin <URL oficial HTTPS> --version <17.patch real>
+   --sha256 <hash independente>`. Sem `--output`, só analisa e apresenta totais.
+3. Repetir com `--output <pasta NOVA de staging>`. Escrever a confirmação completa
+   apresentada. Fonte preservada; todos os ficheiros são verificados, ZIP/path/PE x64
+   validados e extração reconciliada. Não executa binários nem instala serviços.
+   A confirmação é uma **atestação técnica de proveniência**, não assinatura do fornecedor.
+4. Resultado: `components/postgres` e `DDN_POSTGRES_APPROVED.json`, com hashes integrais,
+   origem, versão, digest original e aprovação UTC. Copiar para a implantação DDN
+   protegida e aplicar ACL administrativas antes do provisionador. Tentativa incompleta
+   é preservada; não sobrescrever nem apagar dados para repetir. Binários importados
+   nunca são acrescentados a Git/PR/artefactos públicos.
+
+## B. Cluster — sequência assistida mínima, com pontos de paragem
+
+Usar o procedimento existente `DDN_PROVISIONAMENTO_ASSISTIDO.md`, secção 2, sem inventar
+senhas/comandos de fornecedor. Checklist obrigatória antes de GESTAO_DDN → 7:
+
+- Nova pasta `ProgramData\DDNWMS-Ensaio\postgres`, vazia antes de initdb; novos roles
+  setup/owner/runtime, sem reutilizar credenciais ou servidor GVA. Ferramentas sempre
+  pelo caminho DDN aprovado; limpar `PG*` só na sessão, nunca nas variáveis globais.
+- initdb pede senha bootstrap através de ficheiro temporário privado. Loopback 127.0.0.1,
+  porta **55433**, SCRAM; base **ddn_wms_ensaio_test**. Se porta ocupada, parar/escolher
+  alternativa aprovada, nunca reconfigurar GVA 55432/8765/8443.
+- Preparar esquema pela opção 8; administrador fictício pela 9; grants runtime pela
+  ferramenta existente. Rever `validate_runtime` e head **ddn_0022**. Não executar
+  migrações sobre base existente sem backup/restauro reconciliado.
+- Parar cluster DDN, conferir ausência de postmaster.pid e registar system_identifier
+  real por pg_controldata em DDN_CLUSTER.json. Aplicar owner/ACL administrativas.
+- Certificado/chave DDN próprios, DNS e confiança aprovados; DDN_HTTPS.json correto.
+  Certificados GVA/mTLS/gateway permanecem intocados. A chave nunca vai para clientes.
+
+**Limitação explícita:** criação de cluster/roles e certificados ainda exige técnico;
+este PR não adiciona um initdb/SQL automático sobre recursos existentes. A lista acima
+reduz a execução a pontos verificáveis, sem eliminar controlos de segurança.
+
+## C. Retomar a VM do pacote 236c528f
+
+1. Identificar a instância DDN pelo inventário do ensaio (pasta, portas, contas,
+   serviços, ACL e `system_identifier`). Parar apenas a aplicação e o HTTPS DDN
+   se já estiverem ativos. Preservar a distribuição PostgreSQL aprovada, WinSW,
+   Caddy, Program Files, ProgramData, a configuração local, certificados, credenciais
+   e o ambiente anterior. Usar snapshot consistente e backup privado cifrado com
+   restauro reconciliado noutra base DDN vazia antes de qualquer escrita em base
+   existente. Se a preparação falhou antes de haver esquema compatível com a
+   ferramenta de backup, pedir à equipa técnica cópia PostgreSQL e ensaio de
+   restauro adequados a esse estado antes de avançar. A GVA fica fora do procedimento.
+2. Verificar o SHA-256, `COMMIT.txt` e a execução de Actions do ZIP corrigido.
+   Extrair numa pasta DDN nova e protegida contra escrita por terceiros. Em
+   `INSTALAR_DDN_ENSAIO.bat → 2` verificar manifesto e inventário. A porta PG
+   ocupada deve corresponder ao cluster DDN já identificado. Para preparar só
+   as dependências offline no novo caminho, usar a opção **4** (cria uma venv
+   nova no destino final), pois a opção **1** recusa portas em uso. Rever e
+   transportar apenas a configuração DDN local necessária, caso use portas
+   próprias. Não mover venvs nem copiar por cima do pacote antigo ou dos serviços.
+3. Na opção **8 do bootstrap**, indicar a pasta DDN existente que contém
+   `DDN_POSTGRES_APPROVED.json` e `components/postgres`. Manter os binários e a
+   aprovação anterior se os hashes e versões corresponderem. Esta opção só
+   verifica a distribuição, o runtime e a execução de `--version`; não liga
+   à base, não inicia serviços e não executa `initdb`. Se já passou com o runtime
+   instalado, prosseguir sem reinstalar. Se faltar o runtime ou ocorrer
+   `0xC0000135`, seguir o [download oficial Microsoft x64](https://aka.ms/vc14/vc_redist.x64.exe).
+   Confirmar `INSTALAR VC X64` e UAC apenas numa janela de manutenção aprovada:
+   o runtime é partilhado pelo Windows. O assistente exige Authenticode válido,
+   editor Microsoft e identidade do produto x64. Códigos 3010/1641 obrigam a
+   parar e reiniciar com autorização antes de voltar a verificar. Outras falhas
+   exigem diagnóstico; não copiar DLL avulsa nem alterar binários, AV ou políticas.
+4. Com a aplicação DDN parada e o PostgreSQL DDN acessível em loopback, ligar com
+   o `psql.exe` aprovado a `ddn_wms_ensaio_test`, conta `ddn_wms_owner` e porta DDN
+   confirmada (por omissão 55433). Usar argumentos explícitos `-X -W -h 127.0.0.1
+   -p 55433 -U ddn_wms_owner -d ddn_wms_ensaio_test` ajustando a porta e mantendo
+   a política TLS DDN aprovada. Usar terminal de manutenção com as variáveis
+   libpq previamente verificadas, sem credenciais, rotas ou serviços herdados.
+   A palavra-passe é pedida pelo cliente. Confirmar o destino antes de continuar:
+
+   ```sql
+   BEGIN READ ONLY;
+   SELECT current_database(), current_user, inet_server_addr(), inet_server_port();
+   SELECT current_schema(), to_regclass('alembic_version'), to_regclass('app_config');
+   SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY 1;
+   ROLLBACK;
+   ```
+
+   Quando existirem as tabelas correspondentes, consultar ainda em transação
+   de leitura `SELECT version_num FROM alembic_version;` e
+   `SELECT value FROM app_config WHERE key = 'warehouse_layout_seeded_vba' AND context_id = 1;`.
+   Registar todas as heads, sem publicar credenciais ou dados.
+5. Se o rollback deixou o esquema DDN sem tabelas, confirmar novamente a
+   instância e só então usar a opção **3 do bootstrap → 8 do menu WMS** com
+   `DDN ISOLADO` e `VAZIA`. Confirmar `ddn_0022`, marcador do catálogo `1`
+   e os cinco contextos, incluindo NKT/Escapães. Se já estiver em `ddn_0022`
+   com catálogo inicializado, avançar para as verificações de contas e health
+   sem repetir a preparação. Se o catálogo estiver em falta, parar para rever
+   o estado dos dados e autorizar separadamente a inicialização. Numa revisão
+   anterior reconhecida, seguir a prévia (**10**) e o procedimento de atualização
+   (**11**) com servidor WMS parado, backup/restauro comprovados e confirmação
+   explícita. Em estado sem versão com tabelas, versões inesperadas ou progresso
+   parcial incoerente, parar para diagnóstico. Não usar `stamp`, SQL manual para
+   corrigir a versão, remoção de schema, nova criação de roles ou `initdb`.
+6. Confirmar grants e `validate_runtime`. Criar administrador fictício pela
+   opção **9** só se ainda não existir. Se o SCM já estiver provisionado ou
+   estiver em estado parcial, manter serviços, contas, ACL, diário e segredos.
+   Continuar com atualização técnica revista separadamente antes de mudar
+   caminhos ou substituir código protegido. A gestão recusa adotar ou
+   reinstalar silenciosamente recursos existentes.
+
+## D. VM limpa, depois VM com GVA
+
+| Passo | Execução | Esperado / prova |
+|---|---|---|
+| 1 | Snapshot pré-ensaio, anotar commit/ZIP/hash, SO, hora e contas fictícias | Snapshot identificável e nenhuma instalação empresarial modificada |
+| 2 | Na VM GVA, inventário privado antes: serviços/contas/paths/digests, portas, configuração e referências de backup; confirmar GVA funcional | Não publicar linhas de comando/segredos; prova inicial |
+| 3 | Extrair ZIP, instalar dependências; importar distribuição oficial e preparar B | Hashes reconciliados; nenhuma cópia GVA; conflitos bloqueiam |
+| 4 | Implantação protegida em Program Files; GESTAO_DDN → 7 com UAC explícito | Três serviços DDN, SIDs distintos, DPAPI, Auto; sem LocalSystem; diário preservado em falha |
+| 5 | Estado/health, login fictício, HTTPS confiável :8447 e app interna loopback :8100 | Certificado válido; PG :55433 local; portas GVA inalteradas; sem exceção TLS |
+| 6 | Repetir instalação, parar/iniciar/reiniciar DDN e executar ambas as apps | UNCHANGED quando completo; nenhuma senha/serviço duplicado; GVA permanece funcional |
+| 7 | Reiniciar Windows, sem terminal ou senha interativa | Serviços DDN automáticos, health e login; GVA igualmente operacional. Registar tempos/estados reais |
+| 8 | Cópia cifrada, restauro numa base DDN separada vazia e reconciliação | Livros/saldos/IDs/PDFs iguais, GVA não alterada |
+| 9 | Falha controlada só DDN; rever diário e recuperar com técnico/snapshot | Sem limpeza destrutiva ou adoção de serviços; qualquer parcial fica visível e exige prova |
+| 10 | Comparar inventário GVA antes/depois, impressão A4 e dois clientes/Android | Sem diferenças GVA não autorizadas; rubricar APROVADO/FALHOU/NÃO TESTADO por cenário |
+
+DPAPI LocalMachine sobrevive ao reboot da mesma instalação Windows, mas não é portátil
+para outra máquina. Backup PostgreSQL não inclui essa chave de máquina. Noutra VM/Windows,
+reprovisionar a credencial por entrada segura com manutenção aprovada; não exportar chaves
+LSA nem guardar password em claro. Snapshot consistente e backup/restauro verificado são
+complementares. Nunca recuperar automaticamente sobre a origem ou sobre GVA.
+
+Perante alerta AV, política que bloqueie scripts, hash/certificado divergente ou recurso
+GVA afetado: parar, guardar prova privada e pedir revisão técnica; sem bypass/exclusões.

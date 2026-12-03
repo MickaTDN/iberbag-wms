@@ -19,6 +19,18 @@ try {
     if([IO.Path]::GetFullPath($Root).TrimEnd('\') -cne (Join-Path $env:ProgramFiles 'DDN WMS Ensaio')){Stop-DDNInstall 'DDN_EXCLUSIVE_ROOT'}
     Assert-Protected $Root
     foreach($item in @(Get-ChildItem -LiteralPath $Root -Recurse -Force)) { Assert-Protected $item.FullName }
+    if($PSScriptRoot -cne (Join-Path $Root 'windows')){Stop-DDNInstall 'DDN_EXCLUSIVE_ROOT'}
+    $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal=[Security.Principal.WindowsPrincipal]::new($identity)
+    if(-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Stop-DDNInstall 'DDN_ADMIN_REQUIRED'}
+    $python=Join-Path $Root '.ddn-venv\Scripts\python.exe'
+    $active=Join-Path $Root 'DDN_ACTIVE_ENV.json'
+    if(Test-Path -LiteralPath $active){$v=(Read-DDNJson $active).environment;if($v -notmatch '^\.ddn-envs/env-[a-f0-9]{32}$'){Stop-DDNInstall 'DDN_ENV'};$python=Join-Path $Root ($v+'\Scripts\python.exe')}
+    Assert-Protected $python
+    $signature=Get-AuthenticodeSignature -LiteralPath $python
+    if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Python Software Foundation'){Stop-DDNInstall 'DDN_PYTHON_SIGNATURE'}
+    & $python -I -B (Join-Path $PSScriptRoot 'assistente.py') --check-installation-host
+    if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_OS_OR_MANIFEST'}
     . (Join-Path $PSScriptRoot 'segredo_servico.ps1')
     $settingsPath=Join-Path $Root 'DDN_LOCAL.json'
     if(-not(Test-Path -LiteralPath $settingsPath)){$settingsPath=Join-Path $Root 'DDN_ENSAIO.json'}
@@ -70,12 +82,6 @@ try {
     $postgres=Join-Path $Root 'components\postgres\bin\postgres.exe'
     $pgctl=Join-Path $Root 'components\postgres\bin\pg_ctl.exe'
     foreach($file in @('components/postgres/bin/postgres.exe','components/postgres/bin/pg_ctl.exe')){if(-not $approval.files.PSObject.Properties[$file]){Stop-DDNInstall 'DDN_PG_HASH_MISSING'}}
-    $python=Join-Path $Root '.ddn-venv\Scripts\python.exe'
-    $active=Join-Path $Root 'DDN_ACTIVE_ENV.json'
-    if(Test-Path -LiteralPath $active){$v=(Read-DDNJson $active).environment;if($v -notmatch '^\.ddn-envs/env-[a-f0-9]{32}$'){Stop-DDNInstall 'DDN_ENV'};$python=Join-Path $Root ($v+'\Scripts\python.exe')}
-    Assert-Protected $python
-    $signature=Get-AuthenticodeSignature -LiteralPath $python
-    if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Python Software Foundation'){Stop-DDNInstall 'DDN_PYTHON_SIGNATURE'}
     & $python -I -B (Join-Path $PSScriptRoot 'postgres_preflight.py') --root $Root --check-only
     if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_PG_PREREQUISITE'}
     $data=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'DDNWMS-Ensaio'

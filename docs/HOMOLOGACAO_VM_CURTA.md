@@ -141,3 +141,30 @@ complementares. Nunca recuperar automaticamente sobre a origem ou sobre GVA.
 
 Perante alerta AV, política que bloqueie scripts, hash/certificado divergente ou recurso
 GVA afetado: parar, guardar prova privada e pedir revisão técnica; sem bypass/exclusões.
+
+## Piloto sintético nativo no Clevo com Windows 10 Home 22H2
+
+Estado pendente de ensaio físico. Aplicar o mesmo roteiro ao Clevo P170SM com i7-4710MQ,
+8 GB de RAM e SSD com cerca de 95 GB livres. Usar só o ZIP Windows10_Sintetico, build
+19045 x64, EditionID Core, Python 3.12 x64 e dados fictícios. Windows 11 conserva o ZIP
+habitual. Usar o workflow Windows rehearsal package do PR revisto, etapa Report package
+provenance, para obter os SHA-256 do ZIP e do MANIFEST.json por canal independente.
+Confirmar o commit de compilação e comparar o hash do ZIP **antes** de extrair ou executar.
+No assistente e no provisionamento, fornecer o hash aprovado do manifesto quando pedido.
+A aprovação é técnica e manual. Um hash calculado a partir da cópia recebida ou lido do
+PROVENIENCIA.json de origem por confirmar não autentica o manifesto.
+
+Registar RAM, paginação e espaço livre antes, em repouso, durante uso simultâneo com
+GVA e no pico de atualização, backup e restauro. Confirmar 55433 e 8100 em loopback,
+8447 acessível apenas na rede privada autorizada e GVA funcional em 55432/8765/8443
+antes e depois de instalar, reiniciar, atualizar e remover. Confirmar a recusa do ZIP
+Windows 11 no Clevo e a recusa de digest em falta ou manifesto alterado no sintético.
+
+Executar também o restauro reconciliado numa base DDN vazia e a prova DPAPI com SIDs
+distintos, incluindo reprovisionamento da credencial numa recuperação noutra máquina.
+Em Android real na Wi-Fi de ensaio, validar certificado confiado, instalação, login,
+funcionamento offline, sincronização sem duplicação e atualização com fila preservada.
+Para remoção manual, inventariar e parar só os serviços DDN, verificar o backup e
+restauro, retirar só serviços, regra 8447 e atalhos DDN confirmados e preservar dados
+e backups. Voltar a comprovar a disponibilidade da GVA. Registar resultados antes de
+declarar homologação.

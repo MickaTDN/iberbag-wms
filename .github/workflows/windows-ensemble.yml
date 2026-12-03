@@ -6,6 +6,10 @@ permissions:
   contents: read
 jobs:
   package:
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [windows11, windows10-synthetic]
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -25,12 +29,13 @@ jobs:
       - name: Download official checksum-pinned components
         run: python scripts/download_windows_components.py --destination official-components
       - name: Build allowlisted source package
-        run: python scripts/build_windows_ensemble.py --wheels wheels --output dist --components official-components
+        run: python scripts/build_windows_ensemble.py --wheels wheels --output dist --components official-components --channel ${{ matrix.channel }}
       - name: Report package provenance
         shell: pwsh
         run: |
           Get-Content dist/COMMIT.txt
           Get-Content dist/*.sha256
+          Get-Content dist/PROVENIENCIA.json
       - name: Verify extracted package and install its wheels on Windows Server runner
         shell: pwsh
         run: |
@@ -54,22 +59,28 @@ jobs:
       - name: Archive rehearsal package and provenance
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: DDN_WMS_Windows_Ensaio-${{ github.sha }}
+          name: DDN_WMS-${{ matrix.channel }}-${{ github.sha }}
           path: dist/*
           if-no-files-found: error
+          retention-days: 14
 
   package-postgres:
     name: PostgreSQL 17 migration from the extracted Windows ZIP
     needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [windows11, windows10-synthetic]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
+      DDN_PACKAGE_CHANNEL: ${{ matrix.channel }}
       PYTHONUTF8: '1'
     steps:
       # Use the Windows job's actual artifact. This job has no repository checkout.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: DDN_WMS_Windows_Ensaio-${{ github.sha }}
+          name: DDN_WMS-${{ matrix.channel }}-${{ github.sha }}
           path: ${{ runner.temp }}/ddn-artifact
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -78,7 +89,7 @@ jobs:
         working-directory: ${{ runner.temp }}/ddn-artifact
         run: |
           python -I - <<'PY'
-          import hashlib, os, runpy, zipfile
+          import hashlib, json, os, runpy, zipfile
           from pathlib import Path
 
           (archive,) = Path.cwd().glob('*.zip')
@@ -88,8 +99,14 @@ jobs:
           root = Path(os.environ['RUNNER_TEMP']) / 'ddn-extracted'
           with zipfile.ZipFile(archive) as package:
               package.extractall(root)
+          provenance = json.loads(Path('PROVENIENCIA.json').read_text())
+          manifest_digest = hashlib.sha256((root / 'MANIFEST.json').read_bytes()).hexdigest()
+          assert provenance['archive_sha256'] == digest
+          assert provenance['manifest_sha256'] == manifest_digest
           verifier = runpy.run_path(str(root / 'windows' / 'assistente.py'))
-          assert verifier['verify_bundle'](root)['commit'] == Path('COMMIT.txt').read_text().strip() == os.environ['GITHUB_SHA']
+          manifest = verifier['verify_bundle'](root, approved_manifest_sha256=manifest_digest)
+          assert manifest['commit'] == provenance['commit'] == Path('COMMIT.txt').read_text().strip() == os.environ['GITHUB_SHA']
+          assert manifest['channel'] == provenance['channel'] == os.environ['DDN_PACKAGE_CHANNEL']
           PY
           python -m pip --isolated install -r "$RUNNER_TEMP/ddn-extracted/requirements-prod.lock"
       - name: Prepare a blank PostgreSQL 17 test database and check the catalog

@@ -294,3 +294,71 @@ def test_repair_cancellation_and_forged_pointer_never_start_process(tmp_path,mon
     assert not (tmp_path/'.ddn-envs').exists()
     (tmp_path/'DDN_ACTIVE_ENV.json').write_text(json.dumps({'environment':'../GVA'}))
     with pytest.raises(ValueError):a.active_python(tmp_path)
+
+
+@pytest.mark.parametrize('channel,build,product,machine,edition,word_size,allowed', [
+    ('windows11', 19045, 1, 'AMD64', 'Core', 64, False),
+    ('windows11', 22631, 1, 'AMD64', 'Core', 64, True),
+    ('windows10-synthetic', 22631, 1, 'AMD64', 'Professional', 64, True),
+    ('windows10-synthetic', 19045, 1, 'AMD64', 'Core', 64, True),
+    ('windows10-synthetic', 19044, 1, 'AMD64', 'Core', 64, False),
+    ('windows10-synthetic', 19046, 1, 'AMD64', 'Core', 64, False),
+    ('windows10-synthetic', 19045, 3, 'AMD64', 'Core', 64, False),
+    ('windows10-synthetic', 22631, 3, 'AMD64', 'Core', 64, False),
+    ('windows10-synthetic', 19045, 1, 'ARM64', 'Core', 64, False),
+    ('windows10-synthetic', 19045, 1, 'AMD64', 'Core', 32, False),
+    ('windows10-synthetic', 19045, 1, 'AMD64', 'Professional', 64, False),
+])
+def test_installation_host_channels(monkeypatch, tmp_path, channel, build, product, machine,
+                                    edition, word_size, allowed):
+    monkeypatch.setattr(a, 'PACKAGE_CHANNEL', channel)
+    monkeypatch.setattr(a.platform, 'system', lambda: 'Windows')
+    monkeypatch.setattr(a.platform, 'machine', lambda: machine)
+    monkeypatch.setattr(a.sys, 'getwindowsversion',
+                        lambda: SimpleNamespace(build=build, product_type=product), raising=False)
+    monkeypatch.setattr(a.sys, 'maxsize', 2**(word_size - 1) - 1)
+    monkeypatch.setattr(a, 'windows_edition', lambda: edition)
+    monkeypatch.setattr(a, 'native_x64', lambda: machine == 'AMD64')
+    calls = []
+    monkeypatch.setattr(a, 'verify_bundle', lambda root, **kwargs: calls.append(kwargs))
+    monkeypatch.setattr('builtins.input', lambda prompt: 'a' * 64)
+    if allowed:
+        a.check_installation_host(tmp_path)
+        assert calls == ([{'approved_manifest_sha256': 'a' * 64}] if build == 19045 else [{}])
+    else:
+        with pytest.raises(ValueError):
+            a.check_installation_host(tmp_path)
+        assert not calls
+
+
+def test_synthetic_build_requires_independently_approved_manifest(tmp_path):
+    import runpy
+    import zipfile
+    from scripts.build_windows_ensemble import build
+
+    wheels = tmp_path / 'wheels'
+    wheels.mkdir()
+    (wheels / 'synthetic.whl').write_bytes(b'FICTITIOUS')
+    output = tmp_path / 'out'
+    archive = build(wheels, output, channel='windows10-synthetic')
+    extract = tmp_path / 'extracted'
+    with zipfile.ZipFile(archive) as package:
+        package.extractall(extract)
+    assert 'Windows10_Sintetico' in archive.name
+    verifier = runpy.run_path(str(extract / 'windows' / 'assistente.py'))['verify_bundle']
+    provenance = json.loads((output / 'PROVENIENCIA.json').read_text())
+    assert provenance['archive_sha256'] == hashlib.sha256(archive.read_bytes()).hexdigest()
+    digest = provenance['manifest_sha256']
+    manifest = verifier(extract, approved_manifest_sha256=digest)
+    assert manifest['channel'] == 'windows10-synthetic'
+    with pytest.raises(ValueError, match='Manifesto inválido'):
+        a.verify_bundle(extract, approved_manifest_sha256=digest)
+    with pytest.raises(ValueError, match='SHA-256'):
+        verifier(extract, approved_manifest_sha256='')
+    manifest_path = extract / 'MANIFEST.json'
+    manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+    with pytest.raises(ValueError, match='SHA-256'):
+        verifier(extract, approved_manifest_sha256=digest)
+    manifest_path.write_text('{"channel":"windows11",' + json.dumps(manifest)[1:], encoding='utf-8')
+    with pytest.raises(ValueError, match='duplicados'):
+        verifier(extract, approved_manifest_sha256=hashlib.sha256(manifest_path.read_bytes()).hexdigest())

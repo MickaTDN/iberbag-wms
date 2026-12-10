@@ -286,7 +286,7 @@ def test_stacked_upgrade18_encrypted_backup_restore_and_historical_documents(pg_
     with engine.connect() as conn:before=transfer.inventory(transfer.read_data(conn))
     folder=tmp_path/'before19';backup.backup(engine,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)
     assert backup.restore(restored,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0023'
+    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0024'
     with engine.connect() as conn:
         assert transfer.inventory(transfer.read_data(conn))==before
         assert conn.scalar(text('SELECT quantidade FROM stock'))==7 and conn.scalar(text('SELECT stacked FROM stock')) is False
@@ -478,3 +478,70 @@ def test_clevo_inventory_includes_empty_scopes_and_keeps_stock_until_approval(wa
         i.save_count(db, actor, scopes['A102'].id, 0, [], empty=True)
         assert db.get(m.InventoryScope, scopes['A102'].id).counted
         assert db.scalar(select(m.Stock.quantidade)) == 1
+
+
+def test_explicit_stacked_reception_settles_only_oldest_pairs(warehouse):
+    engine, users = warehouse
+    actor = users['admin'][0]
+    _, first = receive(engine, actor, 1)
+    place(engine, actor, first, 1)
+    orders = [prep(engine, actor, 2, kind) for kind in (False, True, True)]
+    with Session(engine) as db:
+        for ident in orders:
+            d.review_preparation(db, actor, ident, 1)
+            d.confirm_preparation(db, actor, ident)
+        receipt_id = r.save_receipt(db, actor, secrets.token_hex(16), 'PAIRS', '2026-02-01',
+                                    [('ART', 'LOT', '3', True)])
+        r.confirm_receipt(db, actor, receipt_id, 1)
+        r.confirm_receipt(db, actor, receipt_id, 1)
+        found = [(order.id, allocation.quantidade) for allocation, _, _, order, *_ in c.allocations(db, receipt_id)]
+        assert found == [(orders[1], 2), (orders[2], 1)]
+        assert WARNING in text_pdf(db.get(m.ReceiptDocument, receipt_id).pdf)
+        assert not db.scalar(select(m.Stock.quantidade).where(m.Stock.stacked))
+        assert c.satisfied(db, db.scalar(select(m.CustomerPending.id).where(
+            m.CustomerPending.line_id == d.lines(db, orders[0])[0].id))) == 0
+        next_id = r.save_receipt(db, actor, secrets.token_hex(16), 'REMAINDER', '2026-02-02',
+                                 [('ART', 'LOT', '2', True)])
+        r.confirm_receipt(db, actor, next_id, 1)
+        line = db.scalar(select(m.ReceiptLine).where(m.ReceiptLine.receipt_id == next_id))
+        assert r.remaining(db, line) == 1
+        with pytest.raises(r.ReceivingError, match='conjuntos sobrepostos'):
+            r.review_putaway(db, actor, secrets.token_hex(16), line.id, 'Chão', '1')
+        placement = r.review_putaway(db, actor, secrets.token_hex(16), line.id, 'Chão', '1', True)
+        r.confirm_putaway(db, actor, placement)
+        assert d.availability(db, 'ART', 'LOT', True)['total'] == 1
+
+
+def test_floor_count_mobile_form_stages_changes_until_admin_review(restricted_web):
+    app, owner, runtime, _, users, tokens = restricted_web
+    actor = users['admin'][0]
+    _, line = receive(owner, actor, 3)
+    place(owner, actor, line, 3)
+    operator = users['operador'][0]
+    with Session(runtime) as db:
+        ident = i.create_inventory(db, operator, secrets.token_hex(16), None, 'partial', ['Chão'])
+        scope = i.scopes(db, ident)[0]
+        scope_id = scope.id
+        load = db.scalar(select(m.Stock.carga))
+    with TestClient(app, headers={'User-Agent': 'Mozilla/5.0 (Android) Mobile'}) as client:
+        client.cookies.set('wms_session', tokens['operador'][0])
+        path = f'/inventory/scope/{scope_id}'
+        page = client.get(path)
+        assert page.status_code == 200 and 'name="quantity_0" value="3"' in page.text
+        assert 'ART' in page.text and 'LOT' in page.text
+        assert client.get(f'/inventory/{ident}/count-sheet.pdf').headers['content-type'] == 'application/pdf'
+        response = client.post(path, data={
+            'csrf': tokens['operador'][1], 'context_id': '1', 'version': '0',
+            'action': 'floor', 'row_count': '1', 'article_0': 'ART', 'lot_0': 'LOT',
+            'load_0': load, 'quantity_0': '2',
+        }, follow_redirects=False)
+        assert response.status_code == 303
+        assert client.post(f'/inventory/{ident}/approve', data={
+            'csrf': tokens['operador'][1], 'context_id': '1', 'reason': 'Fictício'
+        }).status_code == 403
+    with Session(runtime) as db:
+        assert i.counts(db, scope_id)[0].quantidade == 2
+        assert db.scalar(select(m.Stock.quantidade)) == 3
+        i.submit_inventory(db, operator, ident)
+        i.approve_inventory(db, actor, ident, 'Contagem fictícia confirmada')
+        assert db.scalar(select(m.Stock.quantidade)) == 2

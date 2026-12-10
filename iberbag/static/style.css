@@ -81,3 +81,10 @@ label input[type="checkbox"], label input[type="radio"] {
 }
 .putaway-grid input { height: 2rem; }
 .move-destination { width: 7rem; }
+.floor-count {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: .75rem;
+}
+.floor-count fieldset { min-width: 0; }
+.floor-count input:not([type="checkbox"]) { width: 100%; }

@@ -17,7 +17,17 @@ def index(request:Request,db:Session=Depends(database)):
     if user.role!='admin':raise HTTPException(403,'Apenas Administrador.')
     p=PhysicalLocation.__table__;h=PhysicalLocationState.__table__
     rows=db.connection().execute(select(p,h.c.state,h.c.context_id,h.c.version).join(h,h.c.physical_id==p.c.id).order_by(p.c.label)).mappings().all()
-    return render(request,'physical_settings.html',context(request,user,sess,rows=rows,review=None,request_key=secrets.token_hex(16)))
+    return render(request,'physical_settings.html',context(request,user,sess,rows=rows,review=None,catalogue_complete=service.common_catalogue_enabled(db),request_key=secrets.token_hex(16)))
+
+
+@router.post('/settings/shared-locations/reconcile-catalogue')
+def reconcile(request: Request, data: dict = Depends(receiving_form), db: Session = Depends(database)):
+    user, sess = form_actor(request, db, data, require_admin=True, operational=False)
+    try:
+        service.reconcile_common_catalogue(db, user.id, data.get('reason'), data.get('physical_proof') == '1')
+        return redirect('/settings/shared-locations')
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
 
 
 @router.post('/settings/shared-locations/review')

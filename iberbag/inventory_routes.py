@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from .app import database, identity, context, render, redirect
 from .receiving_routes import receiving_form, form_actor, failure, integer
 from . import inventorying as service
+from .location_rules import is_floor
 from .database import (PhysicalInventory, InventoryScope, InventoryCount, StockIncident, StockAdjustment, Location,
                        DispatchPick, DispatchLine, DispatchOrder, Corridor)
 
@@ -120,9 +121,23 @@ def render_scope(request, user, sess, db, ident, *, submitted=None, error=None):
     for row in rows:
         writer.writerow([row.artigo or '', row.lote or '', row.carga or '', row.quantidade,
                          'sobrepostas' if row.stacked else 'normal'])
+    floor_rows = []
+    if is_floor(item.local):
+        submitted_count = (submitted or {}).get('row_count', '')
+        if submitted and submitted.get('action') == 'floor' and len(submitted_count) <= 4 and submitted_count.isdecimal():
+            floor_rows = [{field: submitted.get(f'{field}_{idx}', '') for field in ('article','lot','load','quantity','type')}
+                          for idx in range(min(1000, int(submitted_count)))]
+        else:
+            observed = ([dict(artigo=r.artigo, lote=r.lote, carga=r.carga, quantidade=r.quantidade, stacked=r.stacked)
+                         for r in rows] if item.counted else baseline)
+            floor_rows = [dict(article=row['artigo'] or '', lot=row['lote'] or '', load=row['carga'] or '',
+                               quantity=row['quantidade'], type='1' if row.get('stacked') else '0')
+                          for row in observed]
+            floor_rows.append({})
     return render(request, 'inventory_scope.html', context(request, user, sess, scope=item,
         inv=db.get(PhysicalInventory,item.inventory_id), baseline=baseline, unit_rack=unit_rack,
         rack_count=rows[0] if unit_rack and rows else None, physical=output.getvalue(),
+        floor_rows=floor_rows, floor=is_floor(item.local),
         stale=service.clock(db,item.local)!=item.clock, pending=any(row.pending for row in rows),
         submitted=submitted, form_error=str(error) if error else None),
         status=error.status if error else 200)
@@ -142,6 +157,27 @@ def count(ident:int,request:Request,data:dict=Depends(receiving_form),db:Session
                 values[4]=values[4]=='sobrepostas'
             rows.append(tuple(values))
         empty = data.get('empty') == '1'
+        if data.get('action') == 'floor':
+            item = db.get(InventoryScope, ident)
+            if item is None:
+                raise HTTPException(404)
+            if not is_floor(item.local):
+                raise service.InventoryError('Este formulário aplica-se à contagem do Chão.', 400)
+            from .stacked import flag
+            count = integer(data.get('row_count'))
+            if not 1 <= count <= 1000:
+                raise service.InventoryError('Número de grupos fora do limite do formulário.', 400)
+            rows = []
+            if not empty:
+                for idx in range(count):
+                    article, lot, load, qty = (data.get(f'{name}_{idx}', '').strip()
+                                               for name in ('article','lot','load','quantity'))
+                    if not any((article, lot, load, qty)):
+                        continue
+                    if qty == '0':
+                        continue
+                    rows.append((article, lot, load, qty, flag(data.get(f'type_{idx}', '0'))))
+                empty = not rows
         if data.get('action') == 'rack':
             item = db.get(InventoryScope, ident)
             if item is None:

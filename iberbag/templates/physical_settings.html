@@ -7,9 +7,15 @@
 <table><tr><th>Contexto</th><th>Artigo / lote</th><th>Carga</th><th>Localização</th><th>Unidades</th></tr>{% for row in snapshot.stock %}<tr><td>{{ row.context_id }}</td><td>{{ row.artigo }} / {{ row.lote }}</td><td>{{ row.carga }}</td><td>{{ row.local }}</td><td>{{ row.quantidade }}</td></tr>{% else %}<tr><td colspan="5">Sem stock contabilístico; a posição foi conferida fisicamente vazia.</td></tr>{% endfor %}</table>
 {% if review.status=='draft' %}<form method="post" action="/settings/shared-locations/{{ review.id }}/confirm"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><button class="btn">Confirmar acesso físico comum após reconciliação</button></form>{% endif %}
 {% else %}
-<div class="alert warning">A ativação é explícita e conservadora. Capacidade histórica diferente de 1, aliases, stock contraditório, recolhas, reservas ou arrumações pendentes exigem reconciliação prévia. Não alterar etiquetas para contornar conflitos.</div>
-<form method="post" action="/settings/shared-locations/review" class="panel"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><input type="hidden" name="request_key" value="{{ request_key }}">
-<label>Código físico existente em Ovar <input name="code" required maxlength="120" placeholder="A101"></label><label>Conferência e evidência <textarea name="reason" required maxlength="2000"></textarea></label>
-<label><input type="checkbox" name="physical_proof" value="1" required>Conferi a etiqueta física, capacidade de uma palete e ocupação real; os movimentos anteriores estão reconciliados.</label><button class="btn">Pré-visualizar partilha</button></form>
+{% if catalogue_complete %}<p>Catálogo comum ativo. As novas posições são partilhadas ao criar.</p>
+{% else %}
+<p>Após conferir as etiquetas e a ocupação de ambos os clientes, reconcilie o catálogo completo. Um conflito cancela toda a migração.</p>
+<form method="post" action="/settings/shared-locations/reconcile-catalogue" class="panel">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}">
+<label>Evidência da conferência <textarea name="reason" required maxlength="2000"></textarea></label>
+<label><input type="checkbox" name="physical_proof" value="1" required>Conferi a capacidade e ocupação física de todas as posições.</label>
+<button class="btn">Migrar catálogo comum</button>
+</form>
+{% endif %}
 <table><tr><th>Identidade física única</th><th>Código</th><th>Capacidade comum</th><th>Estado físico</th></tr>{% for row in rows %}<tr><td>{{ row.id }}</td><td>{{ row.label }}</td><td>{{ row.capacity }}</td><td>{{ row.state }}</td></tr>{% else %}<tr><td colspan="4">Nenhuma posição foi ativada. A exclusividade histórica continua em vigor.</td></tr>{% endfor %}</table>
 {% endif %}<p><a href="/physical-occupancy">Consultar ocupação e histórico do contexto</a> · <a href="/settings/locations">Localizações</a></p>{% endblock %}

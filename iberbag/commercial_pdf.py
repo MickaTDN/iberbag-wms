@@ -24,7 +24,7 @@ def document(title,subtitle,sections,closing=(), *, groups=(), shortages=()):
             story.append(KeepTogether([p(heading),Spacer(1,2*mm)]))
         data=[[p(v) for v in headers]]+[[p(v) for v in row] for row in rows]
         if not rows:data.append([p('Sem paletes disponíveis / apenas pendentes')]+[p('') for _ in headers[1:]])
-        widths=[29*mm,32*mm,20*mm,31*mm,46*mm,10*mm] if len(headers)==6 else [168*mm/len(headers)]*len(headers)
+        widths=[29*mm,29*mm,25*mm,26*mm,45*mm,14*mm] if len(headers)==6 else [168*mm/len(headers)]*len(headers)
         table=LongTable(data,colWidths=widths,repeatRows=1)
         rules = [('BACKGROUND',(0,0),(-1,0),colors.HexColor('#cccccc' if highlight else '#e2e8f0')),
                  ('GRID',(0,0),(-1,-1),0.3,colors.grey),('VALIGN',(0,0),(-1,-1),'TOP'),
@@ -57,7 +57,7 @@ def render_preparation(order,info,lines,picks):
         totals[pick.line_id] += pick.quantidade
     asked = sum(line.quantidade for line in lines)
     prepared = sum(totals.values())
-    subtitle = [order.reference, f'Cliente: {info.customer}']
+    subtitle = [order.ddn_label, order.reference, f'Cliente: {info.customer}']
     if info.loading_date:
         subtitle.append(f'Data de carregamento: {info.loading_date:%d/%m/%Y}')
     if info.carrier:
@@ -107,8 +107,12 @@ def render_receipt(receipt,rows):
         data=[(r['artigo'],r['lote'],r['quantidade'],r['reference'],r['status']) for r in group]
         sections.append(('Destino: '+dest,('Artigo','Lote','Paletes','Encomenda','Instrução'),data,
             f'Total por destino: {sum(r["quantidade"] for r in group)} paletes',dest!='Stock normal'))
+    from .stacked import WARNING
+    closing = ('Colaborador: ________________________________________',)
+    if any(WARNING in row['status'] for row in rows):
+        closing = (WARNING, *closing)
     return document(f'DDN WMS — Entrada / Arrumação #{receipt.id}',
         [getattr(receipt,'ddn_label','DDN WMS'),f'Carga: {receipt.code} · Data de entrada: {receipt.received_on:%d/%m/%Y}',
          f'Recebeu: {receipt.receiver} · Confirmada: {receipt.confirmed_at} UTC',
          'Separar mercadoria de clientes. A recolha física não desconta novamente o stock.',
-         f'Total da carga: {sum(r["quantidade"] for r in rows)} paletes'],sections,closing=('Colaborador: ________________________________________',))
+         f'Total da carga: {sum(r["quantidade"] for r in rows)} paletes'],sections,closing=closing)

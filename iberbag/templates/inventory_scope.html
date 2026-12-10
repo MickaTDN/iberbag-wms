@@ -17,13 +17,26 @@
 {% if unit_rack %}
 <label>Artigo encontrado <input name="article" maxlength="120" value="{{ submitted.article if submitted else (rack_count.artigo or '' if rack_count else '') }}"></label>
 <label>Lote encontrado <input name="lot" maxlength="120" value="{{ submitted.lot if submitted else (rack_count.lote or '' if rack_count else '') }}"></label>
+{% elif floor and floor_rows|length <= 1000 %}
+<input type="hidden" name="row_count" value="{{ floor_rows|length }}">
+<div class="floor-count">
+{% for row in floor_rows %}{% set i=loop.index0 %}
+<fieldset><legend>{{ 'Material encontrado' if loop.last else 'Grupo ' ~ loop.index }}</legend>
+<label>Artigo <input maxlength="120" name="article_{{ i }}" value="{{ row.article or '' }}"></label>
+<label>Lote <input maxlength="120" name="lot_{{ i }}" value="{{ row.lot or '' }}"></label>
+<label>Carga (se conhecida) <input maxlength="120" name="load_{{ i }}" value="{{ row.load or '' }}"></label>
+<label>Quantidade <input type="number" min="0" max="2147483647" step="1" name="quantity_{{ i }}" value="{{ row.quantity if row.quantity is defined else '' }}"></label>
+<label><input type="checkbox" name="type_{{ i }}" value="1" {% if row.type=='1' %}checked{% endif %}>Conjuntos sobrepostos</label>
+</fieldset>
+{% endfor %}
+</div>
 {% else %}
 <label>Grupos encontrados (artigo;lote;carga;quantidade;tipo)
 <textarea name="physical" rows="7" placeholder="ART;LOTE;CARGA;1;normal">{{ submitted.physical if submitted else physical }}</textarea></label>
 {% endif %}
 <label>Observação <textarea name="note" maxlength="1000">{{ submitted.note if submitted else scope.note or '' }}</textarea></label>
 <button class="btn" name="action" value="baseline">Confirmar o registo do sistema</button>
-<button class="btn" name="action" value="{{ 'rack' if unit_rack else 'correction' }}">Guardar correção</button>
+<button class="btn" name="action" value="{{ 'rack' if unit_rack else 'floor' if floor and floor_rows|length <= 1000 else 'correction' }}">Guardar correção</button>
 </form>
 {% else %}<h2>Contagem submetida</h2><pre>{{ physical or 'Posição contada e vazia' }}</pre><p>{{ scope.note or '' }}</p>{% endif %}
 <p><a href="/inventory/{{ inv.id }}">Voltar ao inventário</a></p>

@@ -357,3 +357,73 @@ def staging_status(db):
     total=db.connection().scalar(select(func.count()).select_from(t).where(t.c.area_id==area.id,t.c.phase=='staged'))
     own=db.scalars(select(PhysicalStagingPosition).where(PhysicalStagingPosition.area_id==area.id,PhysicalStagingPosition.phase.in_(('staged','loading'))).order_by(PhysicalStagingPosition.group_id,PhysicalStagingPosition.unit_id)).all()
     return dict(label=area.label,total=total,own=own)
+
+
+CATALOGUE_COMPLETE = 'iberbag_cosmopak_common_catalogue'
+
+
+def common_catalogue_enabled(db):
+    from .database import AppConfig, StorageContext
+    config, scope = AppConfig.__table__, StorageContext.__table__
+    return db.connection().scalar(select(config.c.value).join(scope, scope.c.id == config.c.context_id).where(
+        config.c.key == CATALOGUE_COMPLETE, scope.c.client_id == 1, scope.c.warehouse_id == SHARING_WAREHOUSE_ID
+    )) == '1'
+
+
+def activate_catalogue_locations(db, actor, codes, reason):
+    from secrets import token_hex
+    for code in sorted(set(codes)):
+        try:
+            if physical_code(code) is not None and not shared_location(db, code):
+                review = review_sharing.__wrapped__(db, actor, token_hex(16), code, reason, True)
+                confirm_sharing.__wrapped__(db, actor, review)
+        except ReceivingError as error:
+            raise ReceivingError(f'{code}: {error}', error.status) from error
+
+
+def share_new_catalogue_locations(db, username, codes):
+    from .contexts import require_context
+    from .database import User
+    scope, owner, _ = require_context(db)
+    if scope.warehouse_id != SHARING_WAREHOUSE_ID or owner.id not in SHARING_OWNER_IDS:
+        return
+    if not common_catalogue_enabled(db):
+        return
+    from .warehouse_settings import WarehouseError
+    actor = db.scalar(select(User).where(User.username == username, User.active.is_(True), User.role == 'admin'))
+    if actor is None:
+        raise WarehouseError('Só Administrador pode criar posições no catálogo comum.')
+    db.flush()
+    try:
+        activate_catalogue_locations(db, actor, codes, 'Nova posição de estante criada no catálogo comum')
+    except ReceivingError as error:
+        raise WarehouseError(str(error)) from error
+
+
+@operation(operational=False)
+def reconcile_common_catalogue(db, actor, reason, physical_proof=False):
+    from .contexts import require_context
+    from .database import AppConfig, Audit, Location, Stock, StorageContext
+    scope, owner, _ = require_context(db)
+    if actor.role != 'admin' or scope.warehouse_id != SHARING_WAREHOUSE_ID or owner.id != 1:
+        raise ReceivingError('A migração exige um Administrador em Iberbag/Ovar.', 403)
+    reason = required_note(reason, 'Evidência da conferência física')
+    if physical_proof is not True:
+        raise ReceivingError('Confirmar capacidade, posições e ocupação física dos dois clientes.', 400)
+    if common_catalogue_enabled(db):
+        return
+    scope_ids = select(StorageContext.id).where(
+        StorageContext.warehouse_id == SHARING_WAREHOUSE_ID, StorageContext.client_id.in_(SHARING_OWNER_IDS))
+    locations, stock = Location.__table__, Stock.__table__
+    con = db.connection()
+    codes = set(con.scalars(select(locations.c.codigo).where(locations.c.context_id.in_(scope_ids))))
+    existing = {physical_code(code) for code in codes}
+    for local in con.scalars(select(stock.c.local).where(stock.c.context_id.in_(scope_ids), stock.c.quantidade > 0).distinct()):
+        if physical_code(local) not in existing and physical_code(local) is not None:
+            raise ReceivingError(f'{local}: há stock físico sem posição no catálogo. Reconciliar antes da migração.')
+    if not any(physical_code(code) for code in codes):
+        raise ReceivingError('O catálogo não contém posições físicas para reconciliar.')
+    activate_catalogue_locations(db, actor, codes, reason)
+    db.add(AppConfig(context_id=scope.id, key=CATALOGUE_COMPLETE, value='1'))
+    db.add(Audit(username=actor.username, action='RECONCILIAR_CATALOGO_COMUM',
+                 details='Catálogo Iberbag/Cosmopak reconciliado. ' + reason))

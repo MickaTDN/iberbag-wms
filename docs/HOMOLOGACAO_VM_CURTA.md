@@ -37,7 +37,7 @@ senhas/comandos de fornecedor. Checklist obrigatória antes de GESTAO_DDN → 7:
   porta **55433**, SCRAM; base **ddn_wms_ensaio_test**. Se porta ocupada, parar/escolher
   alternativa aprovada, nunca reconfigurar GVA 55432/8765/8443.
 - Preparar esquema pela opção 8; administrador fictício pela 9; grants runtime pela
-  ferramenta existente. Rever `validate_runtime` e head **ddn_0023**. Não executar
+  ferramenta existente. Rever `validate_runtime` e head **ddn_0024**. Não executar
   migrações sobre base existente sem backup/restauro reconciliado.
 - Parar cluster DDN, conferir ausência de postmaster.pid e registar system_identifier
   real por pg_controldata em DDN_CLUSTER.json. Aplicar owner/ACL administrativas.
@@ -101,8 +101,8 @@ reduz a execução a pontos verificáveis, sem eliminar controlos de segurança.
    Registar todas as heads, sem publicar credenciais ou dados.
 5. Se o rollback deixou o esquema DDN sem tabelas, confirmar novamente a
    instância e só então usar a opção **3 do bootstrap → 8 do menu WMS** com
-   `DDN ISOLADO` e `VAZIA`. Confirmar `ddn_0023`, marcador do catálogo `1`
-   e os cinco contextos, incluindo NKT/Escapães. Se já estiver em `ddn_0023`
+   `DDN ISOLADO` e `VAZIA`. Confirmar `ddn_0024`, marcador do catálogo `1`
+   e os cinco contextos, incluindo NKT/Escapães. Se já estiver em `ddn_0024`
    com catálogo inicializado, avançar para as verificações de contas e health
    sem repetir a preparação. Se o catálogo estiver em falta, parar para rever
    o estado dos dados e autorizar separadamente a inicialização. Numa revisão
@@ -169,14 +169,23 @@ restauro, retirar só serviços, regra 8447 e atalhos DDN confirmados e preserva
 e backups. Voltar a comprovar a disponibilidade da GVA. Registar resultados antes de
 declarar homologação.
 
-### Atualizar o ensaio Iberbag para a revisão ddn_0023
+### Atualizar o ensaio Iberbag para a revisão ddn_0024
 
 Parar apenas WMS e HTTPS DDN. Guardar o ZIP e ambiente anteriores, os registos dos
 serviços, a configuração local, o material TLS e as referências de credenciais.
 Criar backup DDN cifrado e testar o restauro numa base de ensaio vazia. Na cópia
 restaurada, executar primeiro a pré-visualização e depois a aplicação explícita
-da atualização pelo assistente. Confirmar a revisão ddn_0023, verificar rascunhos,
+da atualização pelo assistente. Confirmar a revisão ddn_0024, verificar rascunhos,
 pendentes, saldos e PDFs arquivados, e comprovar uma saída parcial fictícia.
 Só depois repetir com a base de ensaio do Clevo. Preservar a GVA e as suas portas.
 Em caso de falha, manter os serviços DDN parados e recuperar a partir do backup
 verificado com o ambiente anterior.
+
+Após migrar o esquema, fazer a conferência física do catálogo de Ovar com Iberbag
+e Cosmopak. Em Definições → Catálogo físico de Ovar, registar a evidência e migrar
+o catálogo. O lote corre numa única transação. Perante stock sem catálogo,
+capacidade incompatível ou movimentos por reconciliar, resolver a ocorrência pelo
+circuito administrativo e repetir. Guardar a base e o ambiente antigos. Confirmar
+que ambos os contextos veem a mesma ocupação e que uma nova posição tem capacidade
+comum de uma palete. Validar também a receção de conjuntos sobrepostos e o inventário
+online num telemóvel com HTTPS confiável.

@@ -238,7 +238,7 @@ def test_dispatch_ui_and_hidden_exhausted_stock(warehouse):
             page=client.get('/dispatches/new'); csrf=field(page,'csrf')
             data=dict(csrf=csrf,request_key=field(page,'request_key'),reference='UI-ORDER',customer='CLIENTE FICTÍCIO',channel='normal',artigo_0='A',lote_0='L',quantidade_0='1',stock_id='999',carga='FORGED')
             response=client.post('/dispatches/save',data=data); url=str(response.url).split('testserver')[1]
-            assert 'Stock registado' in response.text
+            assert 'Pedidas' in response.text and 'Disponíveis' in response.text and 'Pendentes' in response.text
             assert client.post(url+'/review',data={'version':'1'}).status_code==403
             ready=client.post(url+'/review',data={'csrf':csrf,'version':'1'})
             assert 'UI-LOAD' in ready.text and 'FORGED' not in ready.text

@@ -246,6 +246,8 @@ class LoadNumber(Base):
 
 class ReceiptLine(Scoped, Base):
     __tablename__ = 'receipt_lines'
+    __mapper_args__ = {'eager_defaults': False}
+    received_stacked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('false'), deferred=True)
     id: Mapped[int] = mapped_column(primary_key=True)
     receipt_id: Mapped[int] = mapped_column(ForeignKey('receipts.id'), nullable=False, index=True)
     artigo: Mapped[str] = mapped_column(String(120), nullable=False)

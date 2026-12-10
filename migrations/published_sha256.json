@@ -17,5 +17,6 @@
   "migrations/versions/ddn_0022_cosmopak_packings.py": "329f48cb1fa3616aaf16afdcb4d879f9c4570526ec8df064c01a1187c9c5cadc",
   "migrations/versions/ddn_0022_cosmopak_packings.sql": "2bf25f0ede0763df8d65cbf5d42f12eab859bfc2f007ca3af827e6c63724993d",
   "migrations/versions/ddn_0022_common_branch.sql": "409603e00da9eca2d4f580f5ba90c4002810dbe8f7d11ca22d0fad5e50c42277",
-  "migrations/versions/ddn_0023_iberbag_office_pending.py": "ac0d4e93eb4723925a9c7927c0a3ab7f2b1a73d3f3402b579c6531636c0163d7"
+  "migrations/versions/ddn_0023_iberbag_office_pending.py": "ac0d4e93eb4723925a9c7927c0a3ab7f2b1a73d3f3402b579c6531636c0163d7",
+  "migrations/versions/ddn_0024_stacked_receipt_evidence.py": "baa48794bce87a233a7e8a216d60b1156c29f7bc398f51a6ed2c669c3bebf5ed"
 }

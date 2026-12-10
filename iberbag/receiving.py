@@ -89,10 +89,12 @@ def receipt_payload(code, received_on, rows):
     code = 'Automática na confirmação' if received.year >= 2027 else required(code, 'Carga')
     if not 1 <= len(rows) <= 20:
         raise ReceivingError('Cada carga permite 1–20 grupos de artigo/lote por registo.', 400)
-    lines = [(required(a, 'Artigo'), required(l, 'Lote'), quantity(q)) for a, l, q in rows]
-    if len({(a, l) for a, l, q in lines}) != len(lines):
+    from .stacked import flag
+    lines = [(required(row[0], 'Artigo'), required(row[1], 'Lote'), quantity(row[2]),
+              flag(row[3]) if len(row) == 4 else False) for row in rows]
+    if len({(a, l) for a, l, q, stacked in lines}) != len(lines):
         raise ReceivingError('Agrupa cada artigo/lote numa única linha.', 400)
-    digest = hashlib.sha256(json.dumps([code, received.isoformat(), lines], ensure_ascii=False).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps([code, received.isoformat(), [row if row[3] else row[:3] for row in lines]], ensure_ascii=False).encode()).hexdigest()
     return code, received, lines, digest
 
 
@@ -109,7 +111,9 @@ def save_receipt(db, actor, key, code, received_on, rows, receipt_id=None, versi
     code, received, lines, digest = receipt_payload(code, received_on, rows)
     from .lots import assert_lot
     seen = {}
-    for artigo, lote, qty in lines:
+    from .stacked import validate
+    for artigo, lote, qty, stacked in lines:
+        validate(db, stacked)
         assert_lot(db, lote, artigo)
         if lote in seen and seen[lote] != artigo:
             raise ReceivingError('Um lote não pode pertencer a artigos diferentes.')
@@ -133,8 +137,11 @@ def save_receipt(db, actor, key, code, received_on, rows, receipt_id=None, versi
         db.execute(delete(ReceiptLine).where(ReceiptLine.receipt_id == record.id))
         record.code, record.received_on, record.payload_hash = code, received, digest
         record.version += 1
-    for artigo, lote, qty in lines:
-        db.add(ReceiptLine(receipt_id=record.id, artigo=artigo, lote=lote, quantidade=qty))
+    for artigo, lote, qty, stacked in lines:
+        line = ReceiptLine(receipt_id=record.id, artigo=artigo, lote=lote, quantidade=qty)
+        if stacked:
+            line.received_stacked = True
+        db.add(line)
     return record.id
 
 
@@ -169,6 +176,25 @@ def confirm_receipt(db, actor, receipt_id, version):
     allocate_incoming(db,actor,record)
     db.add(Audit(username=actor.username, action='CONFIRMAR_ENTRADA', details=f'Entrada {record.id}; carga {record.code}.'))
     return record.id
+
+
+def received_pairs(db, receipt_id):
+    """Old schema fixtures and verified pre-update snapshots have no type evidence."""
+    from sqlalchemy import inspect
+    if '_received_pair_column' not in db.info:
+        db.info['_received_pair_column'] = any(
+            column['name'] == 'received_stacked' for column in inspect(db.connection()).get_columns('receipt_lines')
+        )
+    if not db.info['_received_pair_column']:
+        return set()
+    return set(db.scalars(select(ReceiptLine.id).where(
+        ReceiptLine.receipt_id == receipt_id, ReceiptLine.received_stacked.is_(True)
+    )))
+
+
+def require_putaway_type(db, line, stacked):
+    if not stacked and line.id in received_pairs(db, line.receipt_id):
+        raise ReceivingError('A entrada identifica conjuntos sobrepostos. Manter o tipo e usar Chão.')
 
 
 def remaining(db, line):
@@ -232,6 +258,7 @@ def review_putaway(db, actor, key, line_id, local, quantidade, stacked=False):
             raise ReceivingError('Pedido já utilizado com outros dados.')
         return previous.id
     line, receipt = confirmed_line(db, line_id)
+    require_putaway_type(db, line, stacked)
     from .physical_locations import pending_line_quantity
     if qty > remaining(db, line)-pending_line_quantity(db,line.id):
         raise ReceivingError('Quantidade superior às paletes que aguardam arrumação.')
@@ -252,6 +279,7 @@ def confirm_putaway(db, actor, putaway_id):
         return record.id
     if record.status=='cancelled':raise ReceivingError('Atribuição cancelada. Não foi arrumado stock.')
     line, receipt = confirmed_line(db, record.line_id)
+    require_putaway_type(db, line, record.stacked)
     from .physical_locations import pending_line_quantity,putaway_commit
     if record.quantidade > remaining(db, line)-pending_line_quantity(db,line.id,record.id):
         raise ReceivingError('As paletes já foram arrumadas por outra operação. Atualiza a lista.')

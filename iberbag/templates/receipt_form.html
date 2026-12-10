@@ -10,9 +10,9 @@
 <p>A partir de 2027 a referência é atribuída automaticamente ao confirmar, pelo ano da data efetiva de entrada: 27-001, 27-002… Cada proprietário tem a sua sequência, partilhada entre os seus armazéns. Na revisão ainda não existe número emitido.</p>
 <label>Data de entrada <input required type="date" name="received_on" value="{{ receipt.received_on.strftime('%Y-%m-%d') if receipt else '' }}"></label>
 <p>Preencher uma linha por artigo/lote. Quantidades em paletes inteiras; deixar as restantes linhas vazias. Até 20 grupos por carga.</p>
-<table><thead><tr><th>Artigo</th><th>Lote</th><th>Paletes</th></tr></thead><tbody>
+<table><thead><tr><th>Artigo</th><th>Lote</th><th>Unidades</th>{% if stacked_enabled %}<th>Conjuntos sobrepostos</th>{% endif %}</tr></thead><tbody>
 {% for i in range(20) %}{% set line = lines[i] if i < lines|length else none %}
-<tr><td><input aria-label="Artigo {{ i+1 }}" maxlength="120" name="artigo_{{ i }}" value="{{ line.artigo if line else '' }}"></td><td><input aria-label="Lote {{ i+1 }}" maxlength="120" name="lote_{{ i }}" value="{{ line.lote if line else '' }}"></td><td><input aria-label="Paletes {{ i+1 }}" type="number" min="1" step="1" max="2147483647" name="quantidade_{{ i }}" value="{{ line.quantidade if line else '' }}"></td></tr>
+<tr><td><input aria-label="Artigo {{ i+1 }}" maxlength="120" name="artigo_{{ i }}" value="{{ line.artigo if line else '' }}"></td><td><input aria-label="Lote {{ i+1 }}" maxlength="120" name="lote_{{ i }}" value="{{ line.lote if line else '' }}"></td><td><input aria-label="Paletes {{ i+1 }}" type="number" min="1" step="1" max="2147483647" name="quantidade_{{ i }}" value="{{ line.quantidade if line else '' }}"></td>{% if stacked_enabled %}<td><input type="checkbox" name="received_stacked_{{ i }}" value="1" aria-label="Conjuntos sobrepostos na linha {{ i+1 }}" {% if line and line.id in received_pairs %}checked{% endif %}></td>{% endif %}</tr>
 {% endfor %}</tbody></table><button class="btn" type="submit">Rever antes de confirmar</button>
 </form><p>Paletes incompletas não são suportadas nesta etapa.</p>
 {% endblock %}

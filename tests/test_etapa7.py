@@ -178,6 +178,9 @@ def test_mercadona_multiple_destinations_same_lot_and_ordered_document(warehouse
         assert db.scalar(select(CustomerPending)).quantidade==2
         doc=db.get(DispatchDocument,ident).pdf;content=pdf_text(doc)
         assert content.index('DESTINO B')<content.index('DESTINO A')
+        assert all(header in content for header in ('Destino', 'Artigo', 'N.º de paletes', 'Lote', 'Localização', 'Conf.'))
+        assert 'Carga' not in content and 'S/ Stock' in content
+        assert 'Total pedido: 5' in content and 'Disponíveis: 3' in content and 'Em falta: 2' in content
         biz.save_destination(db,actor,'RENOMEADO FICTÍCIO',99,False,False,two)
         assert db.get(DispatchDocument,ident).pdf==doc
     incoming(engine,actor,2)
@@ -530,7 +533,7 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
     backup.backup(engine, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
     restored = pg_databases(restricted=True)
     assert backup.restore(restored, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
-    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0023'
+    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0024'
     with Session(engine) as db:
         assert db.get(DispatchOrder, ident).reference == 'RASCUNHO CLEVO'
         commercial = db.get(CommercialPreparation, ident)

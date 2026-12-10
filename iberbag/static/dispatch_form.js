@@ -49,7 +49,9 @@ function updateAdd() {
 }
 
 for (const row of rows) {
-  row.hidden = !row.querySelector('input[list]').value;
+  const quantity = row.querySelector('input[type="number"]').value;
+  row.hidden = !row.querySelector('input[list]').value && !quantity
+    && !row.querySelector('input[type="checkbox"]')?.checked;
   row.addEventListener('input', updateAvailability);
   row.addEventListener('keydown', event => {
     if (event.key === 'Enter' && event.target instanceof HTMLInputElement && destination) {

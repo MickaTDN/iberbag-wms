@@ -131,13 +131,18 @@ def edit(ident: int, request: Request, db: Session = Depends(database)):
 def detail(ident: int, request: Request, db: Session = Depends(database)):
     user, sess = identity(request, db)
     if not user: return redirect('/login')
+    return render_detail(request, db, user, sess, ident)
+
+
+def render_detail(request, db, user, sess, ident, error=None):
     order = visible(db, ident, user)
     lines = service.lines(db, ident)
     return render(request, 'office_detail.html' if order.office else 'dispatch_detail.html', context(request, user, sess, order=order, lines=lines,
         commercial=commercial.context(db,ident),prepared={l.id:commercial.line_prepared(db,l.id) for l in lines},
         incident_key=secrets.token_hex(16), document=db.get(DispatchDocument,order.id), completion=db.get(PreparationCompletion,order.id), compensation=db.get(PreparationCompensation,order.id),
         picks=service.picks(db, ident), by_line={l.id: l for l in lines},
-        available={l.id: service.availability(db, l.artigo, l.lote, l.stacked) for l in lines}))
+        available={l.id: service.availability(db, l.artigo, l.lote, l.stacked) for l in lines},
+        form_error=str(error) if error else None), status=error.status if error else 200)
 
 
 @router.post('/dispatches/{ident}/review')
@@ -149,7 +154,7 @@ def review(ident: int, request: Request, data: dict = Depends(receiving_form), d
         method = service.review_preparation
         method(db, user.id, ident, integer(data.get('version')), typed_selection=True)
         return redirect(f'/dispatches/{ident}')
-    except service.DispatchError as error: return failure(request, user, sess, error)
+    except service.DispatchError as error: return render_detail(request, db, user, sess, ident, error)
 
 
 @router.post('/dispatches/{ident}/check')
@@ -167,7 +172,7 @@ def confirm(ident: int, request: Request, data: dict = Depends(receiving_form), 
         method = service.confirm_preparation
         method(db, user.id, ident)
         return redirect(f'/dispatches/{ident}')
-    except service.DispatchError as error: return failure(request, user, sess, error)
+    except service.DispatchError as error: return render_detail(request, db, user, sess, ident, error)
 
 
 @router.get('/dispatches/{ident}/document.pdf')

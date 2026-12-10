@@ -37,7 +37,7 @@ senhas/comandos de fornecedor. Checklist obrigatória antes de GESTAO_DDN → 7:
   porta **55433**, SCRAM; base **ddn_wms_ensaio_test**. Se porta ocupada, parar/escolher
   alternativa aprovada, nunca reconfigurar GVA 55432/8765/8443.
 - Preparar esquema pela opção 8; administrador fictício pela 9; grants runtime pela
-  ferramenta existente. Rever `validate_runtime` e head **ddn_0022**. Não executar
+  ferramenta existente. Rever `validate_runtime` e head **ddn_0023**. Não executar
   migrações sobre base existente sem backup/restauro reconciliado.
 - Parar cluster DDN, conferir ausência de postmaster.pid e registar system_identifier
   real por pg_controldata em DDN_CLUSTER.json. Aplicar owner/ACL administrativas.
@@ -101,8 +101,8 @@ reduz a execução a pontos verificáveis, sem eliminar controlos de segurança.
    Registar todas as heads, sem publicar credenciais ou dados.
 5. Se o rollback deixou o esquema DDN sem tabelas, confirmar novamente a
    instância e só então usar a opção **3 do bootstrap → 8 do menu WMS** com
-   `DDN ISOLADO` e `VAZIA`. Confirmar `ddn_0022`, marcador do catálogo `1`
-   e os cinco contextos, incluindo NKT/Escapães. Se já estiver em `ddn_0022`
+   `DDN ISOLADO` e `VAZIA`. Confirmar `ddn_0023`, marcador do catálogo `1`
+   e os cinco contextos, incluindo NKT/Escapães. Se já estiver em `ddn_0023`
    com catálogo inicializado, avançar para as verificações de contas e health
    sem repetir a preparação. Se o catálogo estiver em falta, parar para rever
    o estado dos dados e autorizar separadamente a inicialização. Numa revisão

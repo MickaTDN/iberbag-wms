@@ -1,6 +1,30 @@
-{% extends 'base.html' %}{% block crumb %}Inventário / {{ scope.local }}{% endblock %}{% block content %}
-<h1>Inventário #{{ inv.id }} · {{ scope.local }}</h1><p>Estado da posição: {{ 'Contada' if scope.counted else 'Ainda não contada — quantidade desconhecida' }}. {% if pending %}Identidade por esclarecer.{% endif %}</p>
-{% if stale and inv.status!='applied' %}<div class="alert warning">Houve movimentos ou alterações desde o início. Não é seguro aplicar esta contagem; criar nova conferência.</div>{% endif %}
-<h2>Referência informática no início (não é contagem física)</h2><table><tr><th>Artigo</th><th>Lote</th><th>Carga</th><th>Paletes</th></tr>{% for row in baseline %}<tr><td>{{ row.artigo }}</td><td>{{ row.lote }} · {{ "Sobrepostas" if row.stacked else "Normais" }}</td><td>{{ row.carga }}</td><td>{{ row.quantidade }}</td></tr>{% else %}<tr><td colspan="4">Sem stock registado nesta posição.</td></tr>{% endfor %}</table>
-{% if inv.status=='draft' %}<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><input type="hidden" name="version" value="{{ scope.version }}"><label><input type="checkbox" name="empty" value="1" {% if scope.counted and not physical %}checked{% endif %}>Contei e a posição está vazia (zero físico)</label><label>Grupos encontrados, uma linha por artigo;lote;carga;unidades;tipo (normal/sobrepostas)<textarea name="physical" rows="12" placeholder="ART-TESTE;LOTE-TESTE;CARGA-TESTE;1">{{ physical }}</textarea></label><p>Se não souber identificar uma palete, deixar os campos desconhecidos vazios e indicar a quantidade, por exemplo ;;;1. O tipo é obrigatório para sobrepostas; quatro campos significam normal. Não inventar dados. Não incluir paletes já preparadas/impressas como stock livre.</p><label>Observação <textarea name="note" maxlength="1000">{{ scope.note or '' }}</textarea></label><button class="btn" name="action" value="baseline">Confirmar o registo do sistema</button> <button class="btn" name="action" value="correction">Guardar correção</button></form>{% else %}<h2>Contagem submetida</h2><pre>{{ physical or 'Posição contada e vazia' }}</pre><p>{{ scope.note or '' }}</p>{% endif %}
-<p><a href="/inventory/{{ inv.id }}">Voltar ao inventário</a></p>{% endblock %}
+{% extends 'base.html' %}
+{% block crumb %}Inventário / {{ scope.local }}{% endblock %}
+{% block content %}
+<h1>Inventário #{{ inv.id }} · {{ scope.local }}</h1>
+<p>{{ 'Verificada' if scope.counted else 'Por verificar' }}{% if pending %} · Identidade por esclarecer{% endif %}</p>
+{% if form_error %}<p role="alert" class="alert error">{{ form_error }}</p>{% endif %}
+{% if stale and inv.status!='applied' %}<div class="alert warning">Houve movimentos desde o início. Criar nova contagem antes de aplicar ajustes.</div>{% endif %}
+<h2>Registado no sistema</h2>
+<div class="table-wrap"><table><tr><th>Artigo</th><th>Lote</th>{% if not unit_rack %}<th>Carga</th><th>Paletes</th>{% endif %}</tr>
+{% for row in baseline %}<tr><td>{{ row.artigo }}</td><td>{{ row.lote }}{% if row.stacked %} · Sobrepostas{% endif %}</td>{% if not unit_rack %}<td>{{ row.carga }}</td><td>{{ row.quantidade }}</td>{% endif %}</tr>
+{% else %}<tr><td colspan="{{ 2 if unit_rack else 4 }}">Posição vazia no sistema.</td></tr>{% endfor %}
+</table></div>
+{% if inv.status=='draft' %}
+<form method="post" class="panel">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><input type="hidden" name="version" value="{{ submitted.version if submitted else scope.version }}">
+<label><input type="checkbox" name="empty" value="1" {% if (submitted and submitted.empty=='1') or (not submitted and scope.counted and not physical) %}checked{% endif %}>Posição encontrada vazia</label>
+{% if unit_rack %}
+<label>Artigo encontrado <input name="article" maxlength="120" value="{{ submitted.article if submitted else (rack_count.artigo or '' if rack_count else '') }}"></label>
+<label>Lote encontrado <input name="lot" maxlength="120" value="{{ submitted.lot if submitted else (rack_count.lote or '' if rack_count else '') }}"></label>
+{% else %}
+<label>Grupos encontrados (artigo;lote;carga;quantidade;tipo)
+<textarea name="physical" rows="7" placeholder="ART;LOTE;CARGA;1;normal">{{ submitted.physical if submitted else physical }}</textarea></label>
+{% endif %}
+<label>Observação <textarea name="note" maxlength="1000">{{ submitted.note if submitted else scope.note or '' }}</textarea></label>
+<button class="btn" name="action" value="baseline">Confirmar o registo do sistema</button>
+<button class="btn" name="action" value="{{ 'rack' if unit_rack else 'correction' }}">Guardar correção</button>
+</form>
+{% else %}<h2>Contagem submetida</h2><pre>{{ physical or 'Posição contada e vazia' }}</pre><p>{{ scope.note or '' }}</p>{% endif %}
+<p><a href="/inventory/{{ inv.id }}">Voltar ao inventário</a></p>
+{% endblock %}

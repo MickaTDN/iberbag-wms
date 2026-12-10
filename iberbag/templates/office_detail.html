@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% block crumb %}Saídas / Preparação #{{ order.id }}{% endblock %}
 {% block content %}<h1>Preparação #{{ order.id }} · {{ order.reference }}</h1>
-{% if commercial %}<p>Cliente: {{ commercial.customer }} · Fluxo {{ commercial.channel }} · <a href='/pending'>Pendentes e satisfação futura</a></p>{% endif %}
+{% if form_error %}<p role="alert" class="alert error">{{ form_error }}</p>{% endif %}
+{% if commercial %}<p>{{ commercial.customer }}{% if commercial.carrier %} · {{ commercial.carrier }}{% endif %}{% if commercial.loading_date %} · {{ commercial.loading_date.strftime('%d/%m/%Y') }}{% endif %} · <a href="/pending">Pendentes</a></p>{% endif %}
 <p>Estado: {{ {'draft':'Rascunho','confirmed':'Confirmada — stock descontado','cancelled':'Cancelada'}.get(order.status,order.status) }}</p>
 <section class="panel dispatch-summary"><div class="table-wrap"><table>
 <thead><tr>{% if commercial and commercial.channel=='mercadona' %}<th>Destino</th>{% endif %}<th>Lote</th><th>Artigo</th><th>Pedidas</th><th>Disponíveis</th><th>Pendentes</th><th>Estado</th></tr></thead>

@@ -12,12 +12,13 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, LongTable, TableStyle, KeepTogether
 
 
-def document(title,subtitle,sections,closing=()):
+def document(title,subtitle,sections,closing=(), *, groups=(), shortages=()):
     if 'WMSVera' not in pdfmetrics.getRegisteredFontNames():
         pdfmetrics.registerFont(TTFont('WMSVera',str(Path(reportlab.__file__).parent/'fonts'/'Vera.ttf')))
     style=ParagraphStyle('commercial',fontName='WMSVera',fontSize=8,leading=11,wordWrap='CJK')
     def p(value):return Paragraph(escape(str(value)),style)
-    story=[p('DDN WMS — Distribuição David Neto'),p(title),Spacer(1,3*mm)]+[p(s) for s in subtitle]+[Spacer(1,4*mm)]
+    title_style = ParagraphStyle('commercial-title', parent=style, fontSize=15, leading=19)
+    story=[p('DDN WMS — Distribuição David Neto'),Paragraph(escape(title), title_style),Spacer(1,3*mm)]+[p(s) for s in subtitle]+[Spacer(1,4*mm)]
     for heading,headers,rows,summary,highlight in sections:
         if heading:
             story.append(KeepTogether([p(heading),Spacer(1,2*mm)]))
@@ -25,9 +26,16 @@ def document(title,subtitle,sections,closing=()):
         if not rows:data.append([p('Sem paletes disponíveis / apenas pendentes')]+[p('') for _ in headers[1:]])
         widths=[29*mm,32*mm,20*mm,31*mm,46*mm,10*mm] if len(headers)==6 else [168*mm/len(headers)]*len(headers)
         table=LongTable(data,colWidths=widths,repeatRows=1)
-        table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#cccccc' if highlight else '#e2e8f0')),
-            ('GRID',(0,0),(-1,-1),0.3,colors.grey),('VALIGN',(0,0),(-1,-1),'TOP'),
-            ('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5)]))
+        rules = [('BACKGROUND',(0,0),(-1,0),colors.HexColor('#cccccc' if highlight else '#e2e8f0')),
+                 ('GRID',(0,0),(-1,-1),0.3,colors.grey),('VALIGN',(0,0),(-1,-1),'TOP'),
+                 ('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),4)]
+        for first, last in groups:
+            rules.append(('LINEABOVE', (0, first), (-1, first), .8, colors.black))
+            if last - first < 12:
+                rules.append(('NOSPLIT', (0, first), (-1, last)))
+        for index in shortages:
+            rules.append(('BACKGROUND', (0, index), (-1, index), colors.HexColor('#eeeeee')))
+        table.setStyle(TableStyle(rules))
         story.extend([table,Spacer(1,2*mm)])
         story.extend(p(line) for line in ([summary] if isinstance(summary,str) else summary))
         story.append(Spacer(1,4*mm))
@@ -58,20 +66,25 @@ def render_preparation(order,info,lines,picks):
     def location(pick):
         return f'{pick.local} · {WARNING}' if by_line[pick.line_id].stacked else pick.local
 
-    rows = []
+    rows, groups, shortages = [], [], []
     if info.channel == 'mercadona':
         title = 'IBERBAG — MERCADONA'
         headers = ('Destino', 'Artigo', 'N.º de paletes', 'Lote', 'Localização', 'Conf.')
         by_destination = sorted(lines, key=lambda l: (l.destination_order, l.destination, l.artigo, l.lote, l.id))
-        for line in by_destination:
-            dest = ('◆ ' if line.destination_highlight else '') + line.destination
-            for pick in picks:
-                if pick.line_id == line.id:
-                    rows.extend((dest, line.artigo, 1, line.lote, location(pick), '')
-                                for _ in range(pick.quantidade))
-            missing = line.quantidade - totals[line.id]
-            if missing:
-                rows.append((dest, line.artigo, missing, line.lote, 'S/ Stock — não recolher', ''))
+        from itertools import groupby
+        for _, destination_lines in groupby(by_destination, key=lambda l: (l.destination_order, l.destination)):
+            start = len(rows) + 1
+            for line in destination_lines:
+                dest = ('◆ ' if line.destination_highlight else '') + line.destination
+                for pick in picks:
+                    if pick.line_id == line.id:
+                        rows.extend((dest, line.artigo, 1, line.lote, location(pick), '')
+                                    for _ in range(pick.quantidade))
+                missing = line.quantidade - totals[line.id]
+                if missing:
+                    shortages.append(len(rows) + 1)
+                    rows.append((dest, line.artigo, missing, line.lote, 'S/ Stock — não recolher', ''))
+            groups.append((start, len(rows)))
     else:
         title = 'IBERBAG — SAÍDA'
         headers = ('N.º palete', 'Artigo', 'Lote', 'Localização')
@@ -83,7 +96,8 @@ def render_preparation(order,info,lines,picks):
                         for line in lines if line.quantidade != totals[line.id])
     summary = f'Total pedido: {asked} · Disponíveis: {prepared} · Em falta: {asked-prepared}'
     return document(title, subtitle, [('', headers, rows, summary, False)],
-                    closing=('Assinatura do colaborador: ________________________________________',))
+                    closing=('Assinatura do colaborador: ________________________________________',),
+                    groups=groups, shortages=shortages)
 
 
 def render_receipt(receipt,rows):

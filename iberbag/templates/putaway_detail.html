@@ -7,7 +7,7 @@
 <div><dt>Artigo / lote</dt><dd>{{ line.artigo }} / {{ line.lote }}</dd></div>
 <div><dt>Localização</dt><dd>{{ operation.local }}</dd></div><div><dt>Paletes</dt><dd>{{ operation.quantidade }}</dd></div>
 <div><dt>Quem arrumou</dt><dd>{{ operation.arranger or user.username }}</dd></div>
-{% if operation.confirmed_at %}<div><dt>Data/hora UTC</dt><dd>{{ operation.confirmed_at.strftime('%d/%m/%Y %H:%M:%S') }}</dd></div>{% endif %}
+{% if operation.confirmed_at %}<div><dt>Data/hora</dt><dd>{{ operation.confirmed_at|pt_datetime }}</dd></div>{% endif %}
 <div><dt>Tipo</dt><dd>{{ "SOBREPOSTAS — 2 PALETES FÍSICAS, RETIRAR JUNTAS" if operation.stacked else "Normais" }}</dd></div></dl></section>
 {% if operation.status == 'cancelled' %}<p>Atribuição cancelada após prova física; não foi criado stock.</p>{% elif operation.status == 'draft' %}<p>Nas posições partilhadas a revisão mantém uma atribuição física exclusiva até confirmação ou cancelamento administrativo comprovado. Nas restantes posições, a revisão não reserva a posição. Só a confirmação atualiza o stock; pode falhar se outro operador ocupar a posição entretanto.</p>
 {% if operation.created_by==user.id %}<form method="post" action="/putaway/{{ operation.id }}/confirm"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><button class="btn" type="submit">Confirmar arrumação</button></form>{% endif %}

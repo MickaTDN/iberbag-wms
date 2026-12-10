@@ -82,7 +82,9 @@ def move_selected(request: Request, data: dict = Depends(receiving_form), db: Se
     try:
         selected = [integer(field.removeprefix('move_')) for field in data
                     if field.startswith('move_') and data[field] == '1']
-        service.move_one_each(db, user.id, data.get('request_key'), selected, data.get('destination'))
+        destinations = {stock_id: data.get(f'destination_{stock_id}', '').strip() for stock_id in selected}
+        service.move_one_each(db, user.id, data.get('request_key'), selected, data.get('destination'),
+                              destinations=destinations)
         return redirect('/stock')
     except service.TransferError as error:
         return failure(request, user, sess, error)

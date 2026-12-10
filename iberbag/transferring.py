@@ -97,7 +97,7 @@ def confirm_transfer(db, actor, transfer_id):
 
 
 @operation
-def move_one_each(db, actor, key, stock_ids, local):
+def move_one_each(db, actor, key, stock_ids, local, *, destinations=None):
     """Move one guide unit from each selected group in one transaction."""
     import hashlib
     key = request_key(key)
@@ -108,8 +108,10 @@ def move_one_each(db, actor, key, stock_ids, local):
     existing = db.scalars(select(StockTransfer).where(StockTransfer.request_key.in_(keys))).all()
     if existing and len(existing) != len(stock_ids):
         raise TransferError('Este pedido já foi usado com outra seleção.')
+    destinations = destinations or {}
     result = []
     for line_key, stock_id in zip(keys, sorted(stock_ids)):
-        ident = review_transfer.__wrapped__(db, actor, line_key, stock_id, local, 1)
+        target = destinations.get(stock_id) or local
+        ident = review_transfer.__wrapped__(db, actor, line_key, stock_id, target, 1)
         result.append(confirm_transfer.__wrapped__(db, actor, ident))
     return result

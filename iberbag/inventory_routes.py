@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from .app import database, identity, context, render, redirect
 from .receiving_routes import receiving_form, form_actor, failure, integer
 from . import inventorying as service
-from .database import (PhysicalInventory, InventoryScope, InventoryCount, StockIncident, StockAdjustment,
+from .database import (PhysicalInventory, InventoryScope, InventoryCount, StockIncident, StockAdjustment, Location,
                        DispatchPick, DispatchLine, DispatchOrder, Corridor)
 
 router=APIRouter()
@@ -100,17 +100,32 @@ def adjustments(request:Request,page:int=1,db:Session=Depends(database)):
 
 @router.get('/inventory/scope/{ident}')
 def scope(ident:int,request:Request,db:Session=Depends(database)):
-    import json
-    user,sess=identity(request,db)
-    if not user:return redirect('/login')
-    item=db.get(InventoryScope,ident)
-    if not item:raise HTTPException(404)
-    rows=service.counts(db,item.id)
-    output=StringIO(); writer=csv.writer(output,delimiter=';',lineterminator='\n')
-    for row in rows:writer.writerow([row.artigo or '',row.lote or '',row.carga or '',row.quantidade,'sobrepostas' if row.stacked else 'normal'])
-    return render(request,'inventory_scope.html',context(request,user,sess,scope=item,
-        inv=db.get(PhysicalInventory,item.inventory_id),baseline=json.loads(item.baseline),physical=output.getvalue(),
-        stale=service.clock(db,item.local)!=item.clock,pending=any(row.pending for row in rows)))
+    user, sess = identity(request, db)
+    if not user:
+        return redirect('/login')
+    return render_scope(request, user, sess, db, ident)
+
+
+def render_scope(request, user, sess, db, ident, *, submitted=None, error=None):
+    item = db.get(InventoryScope, ident)
+    if not item:
+        raise HTTPException(404)
+    rows = service.counts(db, item.id)
+    baseline = json.loads(item.baseline)
+    unit_rack = (db.scalar(select(Location.capacidade).where(Location.codigo == item.local)) == 1
+                 and sum(row['quantidade'] for row in baseline) <= 1
+                 and sum(row.quantidade for row in rows) <= 1)
+    output = StringIO()
+    writer = csv.writer(output, delimiter=';', lineterminator='\n')
+    for row in rows:
+        writer.writerow([row.artigo or '', row.lote or '', row.carga or '', row.quantidade,
+                         'sobrepostas' if row.stacked else 'normal'])
+    return render(request, 'inventory_scope.html', context(request, user, sess, scope=item,
+        inv=db.get(PhysicalInventory,item.inventory_id), baseline=baseline, unit_rack=unit_rack,
+        rack_count=rows[0] if unit_rack and rows else None, physical=output.getvalue(),
+        stale=service.clock(db,item.local)!=item.clock, pending=any(row.pending for row in rows),
+        submitted=submitted, form_error=str(error) if error else None),
+        status=error.status if error else 200)
 
 
 @router.post('/inventory/scope/{ident}')
@@ -127,6 +142,17 @@ def count(ident:int,request:Request,data:dict=Depends(receiving_form),db:Session
                 values[4]=values[4]=='sobrepostas'
             rows.append(tuple(values))
         empty = data.get('empty') == '1'
+        if data.get('action') == 'rack':
+            item = db.get(InventoryScope, ident)
+            if item is None:
+                raise HTTPException(404)
+            if db.scalar(select(Location.capacidade).where(Location.codigo == item.local)) != 1:
+                raise service.InventoryError('A confirmação de uma palete exige uma posição de capacidade 1.', 400)
+            artigo, lote = data.get('article', '').strip(), data.get('lot', '').strip()
+            baseline = json.loads(item.baseline)
+            matching = [row['carga'] for row in baseline if (row['artigo'], row['lote']) == (artigo, lote)]
+            carga = matching[0] if len(matching) == 1 else ''
+            rows = [] if empty else [(artigo, lote, carga, '1', False)]
         if data.get('action') == 'baseline':
             item = db.get(InventoryScope, ident)
             if item is None:
@@ -139,7 +165,7 @@ def count(ident:int,request:Request,data:dict=Depends(receiving_form),db:Session
         return redirect(f'/inventory/{inv}')
     except (csv.Error,service.InventoryError) as error:
         if isinstance(error,csv.Error):error=service.InventoryError('Formato de contagem inválido.',400)
-        return failure(request,user,sess,error)
+        return render_scope(request,user,sess,db,ident,submitted=data,error=error)
 
 
 @router.get('/inventory/{ident}/count-sheet.pdf')
@@ -181,6 +207,11 @@ def detail(ident:int,request:Request,page:int=1,db:Session=Depends(database)):
     for row in db.scalars(select(InventoryCount).join(InventoryScope).where(InventoryScope.inventory_id==ident)):
         grouped[row.scope_id].append(row)
     totals={scope.id:dict(system=sum(r['quantidade'] for r in json.loads(scope.baseline)),physical=sum(r.quantidade for r in grouped[scope.id]) if scope.counted else None,pending=any(r.pending for r in grouped[scope.id])) for scope in all_scopes}
+    for scope in all_scopes:
+        expected = {(row['artigo'], row['lote'], row['carga'], row.get('stacked', False)): row['quantidade']
+                    for row in json.loads(scope.baseline)}
+        observed = {(row.artigo, row.lote, row.carga, row.stacked): row.quantidade for row in grouped[scope.id]}
+        totals[scope.id]['corrected'] = expected != observed
     summary=dict(system=sum(row['system'] for row in totals.values()),physical=sum(row['physical'] for row in totals.values()) if all(s.counted for s in all_scopes) else None)
     return render(request,'inventory_detail.html',context(request,user,sess,inv=inv,
         scopes=all_scopes[(page-1)*50:page*50],page=page,totals=totals,summary=summary,total_pages=max(1,(len(all_scopes)+49)//50),

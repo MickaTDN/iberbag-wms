@@ -514,8 +514,8 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
         db.commit()
     with engine.begin() as conn:
         actor = conn.scalar(text("""
-            INSERT INTO users(username, display_name, password_hash, role, active)
-            VALUES ('ficticio', 'Fictício', 'fixture', 'admin', true) RETURNING id
+            INSERT INTO users(username, display_name, password_salt, password_hash, role, active, created_at)
+            VALUES ('ficticio', 'Fictício', 'fixture', 'fixture', 'admin', true, now()) RETURNING id
         """))
         ident = conn.scalar(text("""
             INSERT INTO dispatch_orders(context_id, request_key, payload_hash, version, reference,
@@ -528,6 +528,8 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
         """), {'id': ident})
     folder = tmp_path / 'pr43'
     backup.backup(engine, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
+    restored = pg_databases(restricted=True)
+    assert backup.restore(restored, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
     assert apply_upgrade(engine, folder)['revision'] == 'ddn_0023'
     with Session(engine) as db:
         assert db.get(DispatchOrder, ident).reference == 'RASCUNHO CLEVO'

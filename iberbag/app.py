@@ -37,7 +37,8 @@ def pt_datetime(value):
     from zoneinfo import ZoneInfo
     if value is None:
         return '—'
-    return value.replace(tzinfo=timezone.utc).astimezone(ZoneInfo('Europe/Lisbon')).strftime('%d/%m/%Y %H:%M')
+    utc = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    return utc.astimezone(ZoneInfo('Europe/Lisbon')).strftime('%d/%m/%Y %H:%M')
 
 
 templates.env.filters['pt_datetime'] = pt_datetime

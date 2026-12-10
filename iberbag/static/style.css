@@ -80,3 +80,4 @@ label input[type="checkbox"], label input[type="radio"] {
   margin-bottom: .6rem;
 }
 .putaway-grid input { height: 2rem; }
+.move-destination { width: 7rem; }

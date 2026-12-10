@@ -1,8 +1,8 @@
 """Database models and transactions. SQLite for local tests, PostgreSQL for shared LAN."""
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
-from sqlalchemy import func, select, text, create_engine, String, Integer, DateTime, Boolean, BigInteger, LargeBinary, ForeignKey, CheckConstraint, UniqueConstraint, Index, Text, ForeignKeyConstraint, event, inspect as sa_inspect, PrimaryKeyConstraint, Numeric
+from sqlalchemy import func, select, text, create_engine, String, Integer, Date, DateTime, Boolean, BigInteger, LargeBinary, ForeignKey, CheckConstraint, UniqueConstraint, Index, Text, ForeignKeyConstraint, event, inspect as sa_inspect, PrimaryKeyConstraint, Numeric
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, relationship, Session, with_loader_criteria
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -509,6 +509,8 @@ class MercadonaDestination(Scoped, Base):
 
 class CommercialPreparation(Scoped, Base):
     __tablename__ = 'commercial_preparations'
+    carrier: Mapped[str | None] = mapped_column(String(120))
+    loading_date: Mapped[date | None] = mapped_column(Date)
     order_id: Mapped[int] = mapped_column(ForeignKey('dispatch_orders.id'), primary_key=True)
     customer: Mapped[str] = mapped_column(String(120), nullable=False)
     channel: Mapped[str] = mapped_column(String(20), nullable=False)

@@ -154,7 +154,7 @@ jobs:
           # Same entry point as option 8, isolated from the workspace and user site.
           subprocess.run([sys.executable, '-I', '-X', 'utf8', '-c', prepare], cwd=root, env=env, check=True)
           with engine.connect() as conn:
-              assert conn.execute(text('SELECT version_num FROM alembic_version')).scalars().all() == ['ddn_0022']
+              assert conn.execute(text('SELECT version_num FROM alembic_version')).scalars().all() == ['ddn_0023']
               assert conn.scalar(text("SELECT value FROM app_config WHERE key = 'warehouse_layout_seeded_vba' AND context_id = 1")) == '1'
               assert conn.scalar(text('SELECT count(*) FROM corridors WHERE context_id = 1')) == 19
               assert conn.scalar(text("SELECT count(*) FROM locations WHERE context_id = 1 AND codigo IN ('A101', 'M527', 'Chão')")) == 3
@@ -165,5 +165,5 @@ jobs:
               ''')).all()
               assert set(contexts) == {('Iberbag', 'Ovar'), ('Valmet', 'Ovar'), ('Cosmopak', 'Ovar'),
                                        ('Alcobre', 'Ovar'), ('NKT', 'Escapães')}
-          print('PostgreSQL 17: ddn_0022 and catalog of all five contexts verified from the extracted ZIP')
+          print('PostgreSQL 17: ddn_0023 and catalog of all five contexts verified from the extracted ZIP')
           PY

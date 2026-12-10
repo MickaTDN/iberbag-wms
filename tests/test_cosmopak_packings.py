@@ -289,7 +289,7 @@ def test_packing_migration21_preserves_identity_stock_and_verified_recovery(pg_d
     with engine.connect() as conn:before=transfer.inventory(transfer.read_data(conn))
     folder=tmp_path/'ANTES';backup.backup(engine,folder,runner=docker_client,passphrase=BACKUP_PASSWORD);restored=pg_databases(restricted=True)
     assert backup.restore(restored,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0022'
+    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0023'
     with engine.connect() as conn:assert transfer.inventory(transfer.read_data(conn))==before
     with scoped(engine,3) as db:assert db.scalar(select(func.sum(m.Stock.quantidade)))==1
 

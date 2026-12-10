@@ -18,9 +18,13 @@ def context(db, order_id):
 
 
 @operation
-def save_preparation(db, actor, key, reference, customer, channel, rows, order_id=None, version=None):
+def save_preparation(db, actor, key, reference, customer, channel, rows, order_id=None, version=None, *, carrier=None, loading_date=None, review=False):
     """Rows are lot, whole pallets, destination (blank for ordinary customers)."""
-    key=request_key(key); reference=required(reference,'Encomenda'); customer=required(customer,'Cliente')
+    key = request_key(key)
+    reference = required(reference, 'Encomenda') if reference is not None else None
+    customer = required(customer, 'Cliente')
+    if carrier is not None:
+        carrier = required(carrier, 'Transportadora')
     if channel not in ('normal','mercadona'): raise ReceivingError('Tipo de preparação inválido.',400)
     if channel=='mercadona': customer='Mercadona'
     if not 1<=len(rows)<=20: raise ReceivingError('Indicar 1–20 linhas.',400)
@@ -28,14 +32,17 @@ def save_preparation(db, actor, key, reference, customer, channel, rows, order_i
     typed = enabled(db) and any(len(r)==4 for r in rows)
     values=[(resolve(db,required(r[0],'Lote')),required(r[0],'Lote'),quantity(r[1]),required(r[2],'Destino') if channel=='mercadona' else '',validate(db,r[3]) if len(r)==4 else False) for r in rows]
     if len({(l,d,t) for a,l,q,d,t in values})!=len(values): raise ReceivingError('Agrupar o mesmo lote/destino numa única linha.',400)
-    digest=hashlib.sha256(json.dumps([reference,customer,channel,[v if len(r)==4 else v[:4] for r,v in zip(rows,values)]],ensure_ascii=False).encode()).hexdigest()
+    payload = [reference, customer, channel, [v if len(r)==4 else v[:4] for r,v in zip(rows,values)]]
+    if carrier is not None or loading_date is not None:
+        payload += [carrier, loading_date.isoformat() if loading_date else None]
+    digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()
     if order_id is None:
         order=db.scalar(select(DispatchOrder).where(DispatchOrder.request_key==key))
         if order:
             owned(order,actor)
             if order.payload_hash!=digest or not context(db,order.id): raise ReceivingError('Pedido já utilizado com outros dados.')
             return order.id
-        order=DispatchOrder(request_key=key,reference=reference,payload_hash=digest,created_by=actor.id,office=True,version=1)
+        order=DispatchOrder(request_key=key,reference=reference or "Saída",payload_hash=digest,created_by=actor.id,office=True,version=1)
         db.add(order);db.flush()
         info=CommercialPreparation(order_id=order.id,customer=customer,channel=channel);db.add(info)
     else:
@@ -47,9 +54,12 @@ def save_preparation(db, actor, key, reference, customer, channel, rows, order_i
             info=CommercialPreparation(order_id=order.id,customer=customer,channel=channel);db.add(info)
         db.execute(delete(DispatchPick).where(DispatchPick.line_id.in_(select(DispatchLine.id).where(DispatchLine.order_id==order.id))))
         db.execute(delete(DispatchLine).where(DispatchLine.order_id==order.id))
-        order.reference,order.payload_hash,order.reviewed_at=reference,digest,None
+        order.reference,order.payload_hash,order.reviewed_at=reference or order.reference,digest,None
         order.version+=1
         info.customer,info.channel=customer,channel
+    if order_id is None and reference is None:
+        order.reference = f'SAÍDA-{order.id:06d}'
+    info.carrier, info.loading_date = carrier, loading_date
     order.typed_selection = bool(order.typed_selection) or typed
     db.flush()  # SQL child guards must see the strict parent policy before inserts.
     for artigo,lote,qty,dest,stacked in values:
@@ -58,6 +68,10 @@ def save_preparation(db, actor, key, reference, customer, channel, rows, order_i
         db.add(DispatchLine(order_id=order.id,artigo=artigo,lote=lote,quantidade=qty,destination=dest,stacked=stacked,
             destination_order=option.sort_order if option else 0,destination_highlight=option.highlighted if option else False))
     db.add(Audit(username=actor.username,action='RASCUNHO_COMERCIAL',details=f'Preparação {order.id}; cliente {customer}; {channel}; revisão {order.version}.'))
+    if review:
+        from .dispatching import review_preparation
+        db.flush()
+        review_preparation.__wrapped__(db, actor, order.id, order.version, typed_selection=True)
     return order.id
 
 

@@ -107,8 +107,9 @@ def test_stacked_fifo_each_type_unknown_dates_and_no_fallback(warehouse):
             assert db.scalar(select(func.count()).select_from(m.DispatchDocument).where(m.DispatchDocument.order_id==ident))==1
     shortage=prep(engine,actor,2,True)
     with Session(engine) as db:
-        with pytest.raises(r.ReceivingError,match='Stock insuficiente'):d.review_preparation(db,actor,shortage,1)
-        assert not d.picks(db,shortage) and db.get(m.DispatchOrder,shortage).reviewed_at is None
+        d.review_preparation(db,actor,shortage,1)
+        assert [pick.quantidade for pick in d.picks(db,shortage)] == [1]
+        assert db.get(m.DispatchOrder,shortage).reviewed_at is not None
         db.execute(text("UPDATE cargas SET entrada=NULL WHERE codigo='NEWER'"));db.commit()
         normal=prep(engine,actor,1,False)
         with pytest.raises(r.ReceivingError,match='FIFO bloqueado'):d.review_preparation(db,actor,normal,1)
@@ -285,7 +286,7 @@ def test_stacked_upgrade18_encrypted_backup_restore_and_historical_documents(pg_
     with engine.connect() as conn:before=transfer.inventory(transfer.read_data(conn))
     folder=tmp_path/'before19';backup.backup(engine,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)
     assert backup.restore(restored,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0022'
+    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0023'
     with engine.connect() as conn:
         assert transfer.inventory(transfer.read_data(conn))==before
         assert conn.scalar(text('SELECT quantidade FROM stock'))==7 and conn.scalar(text('SELECT stacked FROM stock')) is False
@@ -339,16 +340,17 @@ def test_stacked_mixed_lines_and_typed_reservations_do_not_mix(warehouse):
         assert before==db.get(m.DispatchDocument,mixed).pdf
 
 
-def test_stacked_new_office_review_blocks_legacy_shortage_without_losing_pendentes(warehouse):
+def test_office_legacy_draft_records_shortage_without_substituting_pairs(warehouse):
     engine,u=warehouse;actor=u['admin'][0];_,line=receive(engine,actor,2);place(engine,actor,line,2,True)
     with Session(engine) as db:
         # An old normal draft may remain in the database, but revisiting it in the
         # current office interface must apply strict type selection too.
         legacy=c.save_preparation(db,actor,secrets.token_hex(16),'LEGADO','Fictício','normal',[('LOT','1','')])
-        with pytest.raises(r.ReceivingError,match='Stock insuficiente'):
-            d.review_preparation(db,actor,legacy,1,typed_selection=True)
-        assert not d.picks(db,legacy) and db.scalar(select(func.count()).select_from(m.CustomerPending))==0
-        assert db.scalar(select(m.Stock.quantidade))==2
+        d.review_preparation(db,actor,legacy,1,typed_selection=True)
+        assert not d.picks(db,legacy)
+        d.confirm_preparation(db,actor,legacy)
+        assert db.scalar(select(m.CustomerPending)).quantidade == 1
+        assert db.scalar(select(m.Stock.quantidade)) == 2
 
 
 def test_stacked_inventory_cannot_invent_pair_type_from_normal_stock(warehouse):
@@ -404,3 +406,75 @@ def test_stacked_independent_positive_adjustment_missing_and_proven_pair_recover
             i.save_count(db,actor,scope.id,0,rows,note='Conferência física fictícia, por tipo original',empty=not rows)
             i.submit_inventory(db,actor,inv);i.approve_inventory(db,actor,inv,'Quantidade comprovada no tipo original, sem conversão')
             assert [(s.stacked,s.quantidade) for s in db.scalars(select(m.Stock).order_by(m.Stock.stacked))]==expected
+
+
+def test_clevo_partial_dispatch_and_oldest_pending_receipt(warehouse):
+    engine, users = warehouse
+    actor = users['admin'][0]
+    _, line = receive(engine, actor, 5)
+    place(engine, actor, line, 3)
+    place(engine, actor, line, 2, True)
+    older = prep(engine, actor, 5)
+    newer = prep(engine, actor, 2)
+    with Session(engine) as db:
+        for ident in (older, newer):
+            d.review_preparation(db, actor, ident, 1)
+            d.confirm_preparation(db, actor, ident)
+        assert [p.quantidade for p in d.picks(db, older)] == [3]
+        assert d.picks(db, newer) == []
+        assert d.availability(db, 'ART', 'LOT', True)['total'] == 2
+    _, incoming = receive(engine, actor, 3)
+    with Session(engine) as db:
+        allocations = c.allocations(db)
+        assert [(row[3].id, row[0].quantidade) for row in allocations] == [(older, 2), (newer, 1)]
+        assert all(row[0].receipt_line_id == incoming for row in allocations)
+        assert c.satisfied(db, allocations[1][1].id) == 1
+
+
+def test_clevo_move_one_each_is_atomic_and_retry_safe(warehouse):
+    engine, users = warehouse
+    actor = users['admin'][0]
+    _, line = receive(engine, actor, 2)
+    place(engine, actor, line, 1, local='A101')
+    place(engine, actor, line, 1, local='A102')
+    with Session(engine) as db:
+        sources = list(db.scalars(select(m.Stock.id).order_by(m.Stock.id)))
+        key = secrets.token_hex(16)
+        with pytest.raises(r.ReceivingError):
+            t.move_one_each(db, actor, key, sources, 'A103')
+        assert db.scalar(select(func.count()).select_from(m.StockTransfer)) == 0
+        completed = t.move_one_each(db, actor, key, sources, 'Chão')
+        assert t.move_one_each(db, actor, key, list(reversed(sources)), 'Chão') == completed
+        assert db.scalar(select(m.Stock.quantidade).where(m.Stock.local == 'Chão')) == 2
+
+
+def test_clevo_batch_putaway_preserves_partial_balance(warehouse):
+    engine, users = warehouse
+    actor = users['admin'][0]
+    _, line = receive(engine, actor, 3)
+    key = secrets.token_hex(16)
+    with Session(engine) as db:
+        with pytest.raises(r.ReceivingError):
+            r.review_putaway_batch(db, actor, key, line, ['A101', 'A101'])
+        identifiers = r.review_putaway_batch(db, actor, key, line, ['A101', 'A102'])
+        assert r.review_putaway_batch(db, actor, key, line, ['A101', 'A102']) == identifiers
+        assert db.scalar(select(func.count()).select_from(m.Stock)) == 0
+        r.confirm_putaway_batch(db, actor, identifiers)
+        assert r.remaining(db, db.get(m.ReceiptLine, line)) == 1
+        assert dict(db.execute(select(m.Stock.local, m.Stock.quantidade)).all()) == {'A101': 1, 'A102': 1}
+
+
+def test_clevo_inventory_includes_empty_scopes_and_keeps_stock_until_approval(warehouse):
+    engine, users = warehouse
+    actor = users['admin'][0]
+    _, line = receive(engine, actor, 1)
+    place(engine, actor, line, 1, local='A101')
+    with Session(engine) as db:
+        inv = i.create_inventory(db, actor, secrets.token_hex(16), None, 'partial', ['A101', 'A102'], floor=True)
+        scopes = {scope.local: scope for scope in i.scopes(db, inv)}
+        assert set(scopes) == {'A101', 'A102', 'Chão'}
+        assert db.get(m.PhysicalInventory, inv).reference == f'INV-{inv:06d}'
+        assert not any(scope.counted for scope in scopes.values())
+        i.save_count(db, actor, scopes['A102'].id, 0, [], empty=True)
+        assert db.get(m.InventoryScope, scopes['A102'].id).counted
+        assert db.scalar(select(m.Stock.quantidade)) == 1

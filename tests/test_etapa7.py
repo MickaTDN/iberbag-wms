@@ -66,8 +66,8 @@ def test_sufficient_and_partial_immediate_debit_idempotent_and_pdf(warehouse):
         pending=db.scalar(select(CustomerPending));assert pending.quantidade==4 and biz.satisfied(db,pending.id)==0
         first=db.get(DispatchDocument,ident).pdf
         content=pdf_text(first)
-        assert 'Total pedido: 10' in content and 'Total preparado: 6' in content and 'Total pendente: 4' in content
-        assert 'CLIENTE FICTÍCIO' in content and 'OLD' in content and 'NEW' in content
+        assert 'Total pedido: 10' in content and 'Disponíveis: 6' in content and 'Em falta: 4' in content
+        assert 'CLIENTE FICTÍCIO' in content and 'OLD' not in content and 'NEW' not in content
     add_stock(engine,'AFTER','2022-01-01',20)
     with Session(engine) as db:assert db.get(DispatchDocument,ident).pdf==first
     second=preparation(engine,actor,3);confirm(engine,actor,second)
@@ -84,7 +84,7 @@ def test_all_missing_known_lot_can_confirm_without_pick(warehouse):
     with Session(engine) as db:
         assert dispatch.picks(db,ident)==[] and db.get(CustomerPending,pending).quantidade==4
         assert db.get(DispatchOrder,ident).status=='confirmed'
-        assert 'PENDENTE' in pdf_text(db.get(DispatchDocument,ident).pdf)
+        assert 'Pendente:' in pdf_text(db.get(DispatchDocument,ident).pdf)
 
 
 @pytest.mark.parametrize('case',['unknown_date','untraceable_location','contradictory','unknown_lot','invalid_qty'])
@@ -177,7 +177,7 @@ def test_mercadona_multiple_destinations_same_lot_and_ordered_document(warehouse
         assert [biz.line_prepared(db,l.id) for l in lines]==[2,1]
         assert db.scalar(select(CustomerPending)).quantidade==2
         doc=db.get(DispatchDocument,ident).pdf;content=pdf_text(doc)
-        assert content.index('Destino: DESTINO B')<content.index('Destino: DESTINO A')
+        assert content.index('DESTINO B')<content.index('DESTINO A')
         biz.save_destination(db,actor,'RENOMEADO FICTÍCIO',99,False,False,two)
         assert db.get(DispatchDocument,ident).pdf==doc
     incoming(engine,actor,2)
@@ -194,7 +194,8 @@ def test_normal_document_sorted_by_location_not_fifo_selection(warehouse):
     with Session(engine) as db:
         assert [p.local for p in dispatch.picks(db,ident)]==['B101','A101']
         content=pdf_text(db.get(DispatchDocument,ident).pdf)
-        assert content.index('A101')<content.index('B101')<content.index('S/ STOCK')
+        assert content.index('A101') < content.index('B101')
+        assert 'Pendente:' in content
 
 
 def test_concurrent_confirm_creates_one_pending_and_no_negative(warehouse):
@@ -317,17 +318,12 @@ def test_ui_permissions_csrf_pdf_and_zero_pick_confirmation(warehouse,monkeypatc
             response=client.post('/dispatches/save',data={'csrf':csrf,'request_key':secrets.token_hex(16),'reference':'UI FICTÍCIA','customer':'CLIENTE UI','channel':'normal','lote_0':'L','quantidade_0':'3'},follow_redirects=False)
             assert response.status_code==303
             url=response.headers['location'];ident=int(url.rsplit('/',1)[1])
-            # The current type-aware office form must block a shortage; keep
-            # historical zero-pick documents/backorders independently accessible.
-            rejected=client.post(url+'/review',data={'csrf':csrf,'version':'1'})
-            assert rejected.status_code==409 and 'Stock insuficiente' in rejected.text
-            assert 'Confirmar preparação e descontar stock' not in client.get(url).text
-            assert client.post(url+'/confirm',data={'csrf':csrf}).status_code==409
+            reviewed=client.post(url+'/review',data={'csrf':csrf,'version':'1'})
+            assert reviewed.status_code==200 and 'Sem stock' in reviewed.text
+            assert client.post(url+'/confirm',data={'csrf':csrf},follow_redirects=False).status_code==303
             with Session(engine) as db:
-                assert db.scalar(select(func.count()).select_from(CustomerPending))==0
-                assert db.get(DispatchOrder,ident).status=='draft'
-            legacy=preparation(engine,actor,qty=3,customer='CLIENTE UI');confirm(engine,actor,legacy)
-            url=f'/dispatches/{legacy}'
+                assert db.scalar(select(CustomerPending.quantidade))==3
+                assert db.get(DispatchOrder,ident).status=='confirmed'
             first=client.get(url+'/document.pdf');assert first.status_code==200 and 'CLIENTE UI' in pdf_text(first.content)
             assert client.get('/pending').status_code==200
             incoming_id,line=incoming(engine,actor,2)
@@ -483,3 +479,58 @@ def test_same_receipt_concurrent_retry_does_not_duplicate_allocation(warehouse):
     with Session(engine) as db:
         assert biz.satisfied(db,pending)==2 and db.scalar(select(func.count()).select_from(PendingAllocation))==1
         assert db.scalar(select(func.count()).select_from(ReceiptDocument))==1
+
+
+def test_mercadona_excel_preserves_text_lots_and_competing_destinations():
+    from iberbag.mercadona_excel import read_table
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(['Destino', 'Lote', 'N.º de paletes'])
+    sheet.append(['A', '000123', 3])
+    sheet.append(['B', '000123', 5])
+    content = BytesIO()
+    workbook.save(content)
+    assert read_table(content.getvalue()) == [('000123', 3, 'A'), ('000123', 5, 'B')]
+    sheet.append(['C', 123, 1])
+    invalid = BytesIO()
+    workbook.save(invalid)
+    with pytest.raises(ValueError, match='células de texto'):
+        read_table(invalid.getvalue())
+
+
+def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tmp_path):
+    from iberbag.schema_upgrade import apply_upgrade
+    from legacy_catalogue import seed_legacy_catalogue
+
+    engine = pg_databases(restricted=True)
+    with engine.begin() as conn:
+        cfg = config()
+        cfg.attributes['connection'] = conn
+        command.upgrade(cfg, 'ddn_0022')
+    with Session(engine) as db:
+        seed_legacy_catalogue(db)
+        db.commit()
+    with engine.begin() as conn:
+        actor = conn.scalar(text("""
+            INSERT INTO users(username, display_name, password_hash, role, active)
+            VALUES ('ficticio', 'Fictício', 'fixture', 'admin', true) RETURNING id
+        """))
+        ident = conn.scalar(text("""
+            INSERT INTO dispatch_orders(context_id, request_key, payload_hash, version, reference,
+                                        created_by, created_at, status, office)
+            VALUES (1, :key, :digest, 1, 'RASCUNHO CLEVO', :actor, now(), 'draft', true) RETURNING id
+        """), {'key': 'a' * 32, 'digest': 'b' * 64, 'actor': actor})
+        conn.execute(text("""
+            INSERT INTO commercial_preparations(context_id, order_id, customer, channel)
+            VALUES (1, :id, 'Cliente fictício', 'normal')
+        """), {'id': ident})
+    folder = tmp_path / 'pr43'
+    backup.backup(engine, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
+    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0023'
+    with Session(engine) as db:
+        assert db.get(DispatchOrder, ident).reference == 'RASCUNHO CLEVO'
+        commercial = db.get(CommercialPreparation, ident)
+        assert commercial.customer == 'Cliente fictício'
+        assert commercial.loading_date is None and commercial.carrier is None

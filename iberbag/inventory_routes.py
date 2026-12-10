@@ -11,7 +11,7 @@ from .app import database, identity, context, render, redirect
 from .receiving_routes import receiving_form, form_actor, failure, integer
 from . import inventorying as service
 from .database import (PhysicalInventory, InventoryScope, InventoryCount, StockIncident, StockAdjustment,
-                       DispatchPick, DispatchLine, DispatchOrder)
+                       DispatchPick, DispatchLine, DispatchOrder, Corridor)
 
 router=APIRouter()
 
@@ -22,15 +22,18 @@ def index(request:Request,page:int=1,db:Session=Depends(database)):
     if not user:return redirect('/login')
     page=max(1,page)
     rows=db.scalars(select(PhysicalInventory).order_by(PhysicalInventory.id.desc()).offset((page-1)*50).limit(50)).all()
-    return render(request,'inventory_index.html',context(request,user,sess,rows=rows,page=page,request_key=secrets.token_hex(16)))
+    return render(request,'inventory_index.html',context(request,user,sess,rows=rows,page=page,request_key=secrets.token_hex(16),
+        corridors=db.scalars(select(Corridor.codigo).order_by(Corridor.codigo)).all()))
 
 
 @router.post('/inventory/create')
 def create(request:Request,data:dict=Depends(receiving_form),db:Session=Depends(database)):
     user,sess=form_actor(request,db,data)
     try:
-        ident=service.create_inventory(db,user.id,data.get('request_key'),data.get('reference'),data.get('kind'),
-            [code.strip() for code in data.get('locations','').splitlines() if code.strip()])
+        ident=service.create_inventory(db,user.id,data.get('request_key'),data.get('reference') or None,data.get('kind'),
+            [code.strip() for code in data.get('locations','').splitlines() if code.strip()],
+            corridors=[field.removeprefix('corridor_') for field,value in data.items()
+                       if field.startswith('corridor_') and value == '1'], floor=data.get('floor') == '1')
         return redirect(f'/inventory/{ident}')
     except service.InventoryError as error:return failure(request,user,sess,error)
 
@@ -123,11 +126,48 @@ def count(ident:int,request:Request,data:dict=Depends(receiving_form),db:Session
                 if values[4] not in ('normal','sobrepostas'):raise service.InventoryError('Tipo deve ser normal ou sobrepostas.',400)
                 values[4]=values[4]=='sobrepostas'
             rows.append(tuple(values))
-        inv=service.save_count(db,user.id,ident,integer(data.get('version')),rows,data.get('note',''),data.get('empty')=='1')
+        empty = data.get('empty') == '1'
+        if data.get('action') == 'baseline':
+            item = db.get(InventoryScope, ident)
+            if item is None:
+                raise HTTPException(404)
+            expected = json.loads(item.baseline)
+            rows = [(r['artigo'], r['lote'], r['carga'], str(r['quantidade']), r.get('stacked', False))
+                    for r in expected]
+            empty = not rows
+        inv=service.save_count(db,user.id,ident,integer(data.get('version')),rows,data.get('note',''),empty)
         return redirect(f'/inventory/{inv}')
     except (csv.Error,service.InventoryError) as error:
         if isinstance(error,csv.Error):error=service.InventoryError('Formato de contagem inválido.',400)
         return failure(request,user,sess,error)
+
+
+@router.get('/inventory/{ident}/count-sheet.pdf')
+def count_sheet(ident: int, request: Request, db: Session = Depends(database)):
+    from fastapi.responses import Response
+    from .commercial_pdf import document
+    from .location_rules import is_floor
+
+    user, _ = identity(request, db)
+    if not user:
+        return redirect('/login')
+    inv = db.get(PhysicalInventory, ident)
+    if inv is None:
+        raise HTTPException(404)
+    rows = []
+    for item in service.scopes(db, ident):
+        groups = json.loads(item.baseline)
+        if groups:
+            for group in groups:
+                expected_qty = group['quantidade'] if is_floor(item.local) else ''
+                rows.append((item.local, group['artigo'], group['lote'], expected_qty, ''))
+        else:
+            rows.append((item.local, 'Vazia', '', '', ''))
+    pdf = document('IBERBAG — CONTAGEM', [inv.reference],
+                   [('', ('Localização', 'Artigo', 'Lote', 'Qtd. Chão', 'Confirmar / corrigir'), rows, '', False)],
+                   closing=('Data: __________________  Colaborador: __________________',))
+    return Response(pdf, media_type='application/pdf', headers={'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline; filename="contagem.pdf"'})
 
 
 @router.get('/inventory/{ident}')

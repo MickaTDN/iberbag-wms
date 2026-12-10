@@ -19,10 +19,11 @@ def document(title,subtitle,sections,closing=()):
     def p(value):return Paragraph(escape(str(value)),style)
     story=[p('DDN WMS — Distribuição David Neto'),p(title),Spacer(1,3*mm)]+[p(s) for s in subtitle]+[Spacer(1,4*mm)]
     for heading,headers,rows,summary,highlight in sections:
-        story.append(KeepTogether([p(heading),Spacer(1,2*mm)]))
+        if heading:
+            story.append(KeepTogether([p(heading),Spacer(1,2*mm)]))
         data=[[p(v) for v in headers]]+[[p(v) for v in row] for row in rows]
         if not rows:data.append([p('Sem paletes disponíveis / apenas pendentes')]+[p('') for _ in headers[1:]])
-        widths=[34*mm,35*mm,15*mm,38*mm,42*mm,14*mm] if len(headers)==6 else [178*mm/len(headers)]*len(headers)
+        widths=[29*mm,32*mm,20*mm,31*mm,46*mm,10*mm] if len(headers)==6 else [168*mm/len(headers)]*len(headers)
         table=LongTable(data,colWidths=widths,repeatRows=1)
         table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#cccccc' if highlight else '#e2e8f0')),
             ('GRID',(0,0),(-1,-1),0.3,colors.grey),('VALIGN',(0,0),(-1,-1),'TOP'),
@@ -41,36 +42,48 @@ def document(title,subtitle,sections,closing=()):
 
 def render_preparation(order,info,lines,picks):
     from .stacked import WARNING
-    by_line={l.id:l for l in lines}
-    totals={l.id:sum(p.quantidade for p in picks if p.line_id==l.id) for l in lines}
-    sections=[]
-    groups=sorted({(l.destination_order,l.destination) for l in lines}) if info.channel=='mercadona' else [(0,'')]
-    for rank,dest in groups:
-        selected=[l for l in lines if l.destination==dest]
-        ids={l.id for l in selected}
-        plan=[p for p in picks if p.line_id in ids]
-        if info.channel=='normal':plan.sort(key=lambda p:(p.local.upper(),p.id))
-        rows=[(by_line[p.line_id].lote,by_line[p.line_id].artigo,p.quantidade,(p.local+" · "+WARNING) if getattr(by_line[p.line_id],"stacked",False) else p.local,p.carga) for p in plan]
-        for l in selected:
-            shortage=l.quantidade-totals[l.id]
-            if shortage:rows.append((l.lote,l.artigo,shortage,'PENDENTE — não recolher','S/ STOCK'))
-        asked=sum(l.quantidade for l in selected);prepared=sum(totals[l.id] for l in selected)
-        headers=('Lote','Artigo','Paletes','Localização / situação','Carga')
-        if info.channel=='mercadona':
-            headers+=('Conf.',)
-            rows=[tuple(row)+('',) for row in rows]
-        sections.append((('Destino: '+dest) if dest else 'CARGA — recolha por localização',
-            headers,rows,
-            ([WARNING] if any(getattr(l,'stacked',False) for l in selected) else [])+
-            [f'Pedidas: {asked} · Preparadas: {prepared} · Pendentes: {asked-prepared}']+
-            [f'Lote {l.lote} / {l.artigo}: pedidas {l.quantidade}, preparadas {totals[l.id]}, pendentes {l.quantidade-totals[l.id]}' for l in selected],
-            any(l.destination_highlight for l in selected)))
-    asked=sum(l.quantidade for l in lines);prepared=sum(p.quantidade for p in picks)
-    return document(f'DDN WMS — {"Mercadona" if info.channel=="mercadona" else "CARGA"} / Preparação #{order.id}',
-        [getattr(order,'ddn_label','DDN WMS'),f'Cliente: {info.customer} · Encomenda: {order.reference}',f'Data: {order.confirmed_at} UTC · Preparou: {order.confirmed_by}',
-         'Stock das paletes preparadas já descontado. As linhas PENDENTE não são instruções de recolha.',
-         f'Total pedido: {asked} · Total preparado: {prepared} · Total pendente: {asked-prepared}'],sections,
-        closing=('Colaborador: ________________________________________',) if info.channel=='normal' else ())
+
+    by_line = {line.id: line for line in lines}
+    totals = {line.id: 0 for line in lines}
+    for pick in picks:
+        totals[pick.line_id] += pick.quantidade
+    asked = sum(line.quantidade for line in lines)
+    prepared = sum(totals.values())
+    subtitle = [order.reference, f'Cliente: {info.customer}']
+    if info.loading_date:
+        subtitle.append(f'Data de carregamento: {info.loading_date:%d/%m/%Y}')
+    if info.carrier:
+        subtitle.append(f'Transportadora: {info.carrier}')
+
+    def location(pick):
+        return f'{pick.local} · {WARNING}' if by_line[pick.line_id].stacked else pick.local
+
+    rows = []
+    if info.channel == 'mercadona':
+        title = 'IBERBAG — MERCADONA'
+        headers = ('Destino', 'Artigo', 'N.º de paletes', 'Lote', 'Localização', 'Conf.')
+        by_destination = sorted(lines, key=lambda l: (l.destination_order, l.destination, l.artigo, l.lote, l.id))
+        for line in by_destination:
+            dest = ('◆ ' if line.destination_highlight else '') + line.destination
+            for pick in picks:
+                if pick.line_id == line.id:
+                    rows.extend((dest, line.artigo, 1, line.lote, location(pick), '')
+                                for _ in range(pick.quantidade))
+            missing = line.quantidade - totals[line.id]
+            if missing:
+                rows.append((dest, line.artigo, missing, line.lote, 'S/ Stock — não recolher', ''))
+    else:
+        title = 'IBERBAG — SAÍDA'
+        headers = ('N.º palete', 'Artigo', 'Lote', 'Localização')
+        for pick in sorted(picks, key=lambda p: (p.local.casefold(), p.id)):
+            line = by_line[pick.line_id]
+            for _ in range(pick.quantidade):
+                rows.append((len(rows) + 1, line.artigo, line.lote, location(pick)))
+        subtitle.extend(f'Pendente: {line.artigo} / {line.lote} · {line.quantidade - totals[line.id]}'
+                        for line in lines if line.quantidade != totals[line.id])
+    summary = f'Total pedido: {asked} · Disponíveis: {prepared} · Em falta: {asked-prepared}'
+    return document(title, subtitle, [('', headers, rows, summary, False)],
+                    closing=('Assinatura do colaborador: ________________________________________',))
 
 
 def render_receipt(receipt,rows):

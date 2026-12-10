@@ -31,6 +31,17 @@ app.add_middleware(BoundedPostBody)
 BASE = Path(__file__).parent
 app.mount('/static', StaticFiles(directory=BASE / 'static'), name='static')
 templates = Jinja2Templates(directory=BASE / 'templates')
+
+def pt_datetime(value):
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    if value is None:
+        return '—'
+    return value.replace(tzinfo=timezone.utc).astimezone(ZoneInfo('Europe/Lisbon')).strftime('%d/%m/%Y %H:%M')
+
+
+templates.env.filters['pt_datetime'] = pt_datetime
+
 COOKIE_SECURE = os.environ.get('WMS_COOKIE_SECURE', '0') == '1'
 
 def database(request: Request):
@@ -87,10 +98,11 @@ def identity(request: Request, db: Session, *, data=None, require_admin=False, o
     return session.user, session
 
 def render(request, template, context, status=200):
+    scripts = "'self'" if template == 'dispatch_form.html' else "'none'"
     return templates.TemplateResponse(request, template, context, status_code=status,
                                       headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
                                                'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY',
-                                               'Content-Security-Policy': "default-src 'self'; script-src 'none'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+                                               'Content-Security-Policy': f"default-src 'self'; script-src {scripts}; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
 
 def redirect(to):
     return RedirectResponse(to, status_code=303)
@@ -285,7 +297,7 @@ def stock_page(request: Request, artigo: str='', lote: str='', local: str='', pa
     rows = db.scalars(query.order_by(Stock.artigo,Stock.lote,Stock.local,Stock.id)
                       .offset((page-1)*50).limit(50)).all()
     return render(request, 'stock.html', context(request, user, sess, rows=rows, filters=filters, page=page,
-                  count=count, pallet_count=pallet_count, total_pages=max(1, (count+49)//50)))
+                  move_key=secrets.token_hex(16), count=count, pallet_count=pallet_count, total_pages=max(1, (count+49)//50)))
 
 @app.get('/stock/{stock_id}', response_class=HTMLResponse)
 def stock_details(stock_id: int, request: Request, db: Session=Depends(database)):
@@ -303,7 +315,7 @@ def stock_details(stock_id: int, request: Request, db: Session=Depends(database)
     dispatches = db.execute(select(DispatchPick, DispatchOrder).join(DispatchLine, DispatchLine.id == DispatchPick.line_id).join(DispatchOrder, DispatchOrder.id == DispatchLine.order_id).where(DispatchPick.stock_id == item.id, DispatchOrder.status == 'confirmed').order_by(DispatchOrder.id)).all()
     from .database import StockTransfer
     transfers = db.scalars(select(StockTransfer).where(or_(StockTransfer.source_stock_id == item.id, StockTransfer.destination_stock_id == item.id), StockTransfer.status == 'confirmed').order_by(StockTransfer.id)).all()
-    return render(request, 'stock_detail.html', context(request, user, sess, item=item, carga=carga, events=events, dispatches=dispatches, transfers=transfers))
+    return render(request, 'stock_detail.html', context(request, user, sess, item=item, carga=carga, events=events, dispatches=dispatches, transfers=transfers, move_key=secrets.token_hex(16)))
 
 @app.get('/locations')
 def old_locations_redirect(request: Request, db: Session=Depends(database)):

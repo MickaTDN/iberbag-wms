@@ -64,3 +64,23 @@ Antes de cada alteração, consultar o código e apenas a documentação relevan
 - Otimizar o consumo de tokens sem comprometer qualidade, funcionalidades, segurança, integridade, compatibilidade, auditoria ou testes obrigatórios.
 - Reutilizar o código existente e preservar todas as decisões e requisitos aprovados.
 - Não omitir verificações críticas nem declarar testes não executados como aprovados.
+
+## Iberbag após ensaio físico no Clevo
+
+- Em saídas comerciais Iberbag/Ovar, selecionar FIFO por tipo, partilhando a
+  disponibilidade entre as linhas da preparação. Confirmar só as unidades
+  atribuídas. Registar o restante em Pendentes na mesma transação e arquivar o PDF.
+  Entradas normais satisfazem primeiro os pendentes compatíveis mais antigos.
+  Uma entrada sem tipo comprovado não satisfaz pendentes de conjuntos sobrepostos.
+- Guias novas usam referência de saída gerada e data de carregamento. A recolha
+  continua separada do desconto contabilístico. PDFs já arquivados mantêm os bytes.
+- Na consulta de stock, Mover usa uma unidade de guia por grupo e a mesma
+  validação de origem, destino, reserva e ocupação da transferência existente.
+  O conjunto sobreposto continua indivisível.
+- A composição em rascunho mantém históricos. A integração de paletes incompletas
+  nas Entradas depende de regras operacionais adicionais.
+- Arrumação normal em lote aceita uma localização por palete e confirma toda a
+  seleção atomicamente. Arrumação parcial e conjuntos sobrepostos mantêm os
+  percursos existentes. Inventários novos podem selecionar corredores e Chão e
+  imprimir a referência de contagem, incluindo posições vazias. O stock só muda
+  após aprovação administrativa.

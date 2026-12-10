@@ -212,3 +212,30 @@ def putaway_pdf(operation_id: int, request: Request, db: Session = Depends(datab
     return Response(item.document_pdf, media_type='application/pdf', headers={
         'Content-Disposition': f'inline; filename="arrumacao-{operation_id}.pdf"',
         'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
+
+@router.post('/putaway/batch/review')
+def review_batch(request: Request, data: dict = Depends(receiving_form), db: Session = Depends(database)):
+    user, sess = form_actor(request, db, data)
+    locations = [data[f'local_{index}'].strip() for index in range(50)
+                 if data.get(f'local_{index}', '').strip()]
+    line_id = integer(data.get('line_id'))
+    try:
+        identifiers = service.review_putaway_batch(db, user.id, data.get('request_key'), line_id, locations)
+    except service.ReceivingError as error:
+        return render(request, 'putaway_batch.html', context(request, user, sess,
+            line=db.get(ReceiptLine, line_id), locations=locations, request_key=data.get('request_key'),
+            error=str(error), operations=[]), status=error.status)
+    return render(request, 'putaway_batch.html', context(request, user, sess,
+        operations=[db.get(Putaway, ident) for ident in identifiers]))
+
+
+@router.post('/putaway/batch/confirm')
+def confirm_batch(request: Request, data: dict = Depends(receiving_form), db: Session = Depends(database)):
+    user, sess = form_actor(request, db, data)
+    try:
+        identifiers = [integer(data[f'id_{index}']) for index in range(50) if f'id_{index}' in data]
+        service.confirm_putaway_batch(db, user.id, identifiers)
+        return redirect('/putaway')
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)

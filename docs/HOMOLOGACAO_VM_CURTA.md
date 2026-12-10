@@ -168,3 +168,15 @@ Para remoção manual, inventariar e parar só os serviços DDN, verificar o bac
 restauro, retirar só serviços, regra 8447 e atalhos DDN confirmados e preservar dados
 e backups. Voltar a comprovar a disponibilidade da GVA. Registar resultados antes de
 declarar homologação.
+
+### Atualizar o ensaio Iberbag para a revisão ddn_0023
+
+Parar apenas WMS e HTTPS DDN. Guardar o ZIP e ambiente anteriores, os registos dos
+serviços, a configuração local, o material TLS e as referências de credenciais.
+Criar backup DDN cifrado e testar o restauro numa base de ensaio vazia. Na cópia
+restaurada, executar primeiro a pré-visualização e depois a aplicação explícita
+da atualização pelo assistente. Confirmar a revisão ddn_0023, verificar rascunhos,
+pendentes, saldos e PDFs arquivados, e comprovar uma saída parcial fictícia.
+Só depois repetir com a base de ensaio do Clevo. Preservar a GVA e as suas portas.
+Em caso de falha, manter os serviços DDN parados e recuperar a partir do backup
+verificado com o ambiente anterior.

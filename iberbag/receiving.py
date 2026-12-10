@@ -281,3 +281,33 @@ def confirm_putaway(db, actor, putaway_id):
     db.add(Audit(username=actor.username, action='CONFIRMAR_ARRUMACAO',
         details=f'Arrumação {record.id}; entrada {receipt.id}; linha {line.id}; {record.quantidade} paletes em {record.local}; stock {stock.id}; sobrepostas={record.stacked}.'))
     return record.id
+
+
+@operation
+def review_putaway_batch(db, actor, key, line_id, locations):
+    key = request_key(key)
+    if not 1 <= len(locations) <= 50:
+        raise ReceivingError('Indicar de 1 a 50 localizações nesta revisão.', 400)
+    canonical = [canonical_location(db, local) for local in locations]
+    racks = [local for local in canonical if not is_floor(local)]
+    if len(racks) != len(set(racks)):
+        raise ReceivingError('Uma localização de estante só pode ser usada uma vez nesta revisão.')
+    keys = [key] + [hashlib.sha256(f'{key}:{index}'.encode()).hexdigest()[:32]
+                    for index in range(1, 50)]
+    existing = db.scalars(select(Putaway).where(Putaway.request_key.in_(keys))).all()
+    if existing and len(existing) != len(canonical):
+        raise ReceivingError('Pedido já utilizado com outra seleção de localizações.')
+    if not existing:
+        line, _ = confirmed_line(db, line_id)
+        from .physical_locations import pending_line_quantity
+        if len(canonical) > remaining(db, line) - pending_line_quantity(db, line_id):
+            raise ReceivingError('A seleção excede as paletes por arrumar.')
+    return [review_putaway.__wrapped__(db, actor, line_key, line_id, local, 1)
+            for line_key, local in zip(keys, canonical)]
+
+
+@operation
+def confirm_putaway_batch(db, actor, identifiers):
+    if not 1 <= len(identifiers) <= 50 or len(set(identifiers)) != len(identifiers):
+        raise ReceivingError('Seleção de arrumações inválida.', 400)
+    return [confirm_putaway.__wrapped__(db, actor, ident) for ident in identifiers]

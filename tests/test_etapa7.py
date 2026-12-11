@@ -21,6 +21,7 @@ from iberbag.database import (Stock,Carga,DispatchOrder,DispatchLine,DispatchDoc
     Audit,LocationClock,User)
 from iberbag.migrations import config,REVISION
 from test_receiving import warehouse
+from test_security_regressions import restricted_web
 from test_dispatching import add_stock,order as legacy_order,review as legacy_review
 from test_transfer import pg_databases,docker_client
 from test_etapa6 import inventory,count,submit,approve
@@ -97,8 +98,8 @@ def test_shortage_cannot_bypass_traceability(warehouse,case):
     with Session(engine) as db:assert db.scalar(select(func.count()).select_from(CustomerPending))==0
 
 
-def test_pending_oldest_first_partial_full_and_normal_excess(warehouse):
-    engine,accounts=warehouse;actor=accounts['admin'][0];add_stock(engine,'KNOWN',qty=0)
+def test_pending_oldest_first_partial_full_and_normal_excess(restricted_web):
+    _,owner,engine,_,accounts,_=restricted_web;actor=accounts['admin'][0];add_stock(owner,'KNOWN',qty=0)
     o1,p1=shortage(engine,actor,4,'CLIENTE PRIMEIRO');o2,p2=shortage(engine,actor,3,'CLIENTE SEGUNDO')
     first,line1=incoming(engine,actor,2)
     with Session(engine) as db:
@@ -139,9 +140,9 @@ def test_preview_is_read_only_and_confirm_allocates_current_balance(warehouse):
         content=pdf_text(db.get(ReceiptDocument,first).pdf);assert 'Stock normal' in content
 
 
-def test_receipt_pdf_failure_rolls_back_entire_allocation(warehouse,monkeypatch):
+def test_receipt_pdf_failure_rolls_back_entire_allocation(restricted_web,monkeypatch):
     from iberbag import commercial_pdf
-    engine,accounts=warehouse;actor=accounts['admin'][0];add_stock(engine,'KNOWN',qty=0)
+    _,owner,engine,_,accounts,_=restricted_web;actor=accounts['admin'][0];add_stock(owner,'KNOWN',qty=0)
     order,pending=shortage(engine,actor,3);ident,line=incoming(engine,actor,2,do_confirm=False)
     def fail(*args):raise RuntimeError('Falha fictícia de impressão')
     monkeypatch.setattr(commercial_pdf,'render_receipt',fail)
@@ -212,8 +213,8 @@ def test_concurrent_confirm_creates_one_pending_and_no_negative(warehouse):
         assert db.scalar(select(func.sum(Stock.quantidade)))==0
 
 
-def test_concurrent_entries_cannot_overfill_pending(warehouse):
-    engine,accounts=warehouse;actor=accounts['admin'][0];add_stock(engine,'KNOWN',qty=0);order,pending=shortage(engine,actor,3)
+def test_concurrent_entries_cannot_overfill_pending(restricted_web):
+    _,owner,engine,_,accounts,_=restricted_web;actor=accounts['admin'][0];add_stock(owner,'KNOWN',qty=0);order,pending=shortage(engine,actor,3)
     r1,l1=incoming(engine,actor,2,do_confirm=False);r2,l2=incoming(engine,actor,2,do_confirm=False);barrier=Barrier(2)
     def run(ident):
         barrier.wait(timeout=5)
@@ -470,8 +471,8 @@ def test_multilot_commercial_preserves_original_and_prepared_quantities(warehous
         assert db.scalar(select(CustomerPending.quantidade))==2 and db.scalar(select(func.sum(Stock.quantidade)))==2
 
 
-def test_same_receipt_concurrent_retry_does_not_duplicate_allocation(warehouse):
-    engine,accounts=warehouse;actor=accounts['admin'][0];add_stock(engine,'KNOWN',qty=0);order,pending=shortage(engine,actor,3)
+def test_same_receipt_concurrent_retry_does_not_duplicate_allocation(restricted_web):
+    _,owner,engine,_,accounts,_=restricted_web;actor=accounts['admin'][0];add_stock(owner,'KNOWN',qty=0);order,pending=shortage(engine,actor,3)
     ident,line=incoming(engine,actor,2,do_confirm=False);barrier=Barrier(2)
     def run():
         barrier.wait(timeout=5)
@@ -503,7 +504,8 @@ def test_mercadona_excel_preserves_text_lots_and_competing_destinations():
         read_table(invalid.getvalue())
 
 
-def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tmp_path):
+@pytest.mark.parametrize('old_revision', ('ddn_0022', 'ddn_0024'))
+def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tmp_path, old_revision):
     from iberbag.schema_upgrade import apply_upgrade
     from legacy_catalogue import seed_legacy_catalogue
 
@@ -511,7 +513,7 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
     with engine.begin() as conn:
         cfg = config()
         cfg.attributes['connection'] = conn
-        command.upgrade(cfg, 'ddn_0022')
+        command.upgrade(cfg, old_revision)
     with Session(engine) as db:
         seed_legacy_catalogue(db)
         db.commit()
@@ -529,13 +531,94 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
             INSERT INTO commercial_preparations(context_id, order_id, customer, channel)
             VALUES (1, :id, 'Cliente fictício', 'normal')
         """), {'id': ident})
+    if old_revision == 'ddn_0024':
+        add_stock(engine, 'CONHECIDO', qty=0)
+        order, pending = shortage(engine, actor, 2)
+        past_receipt, _ = incoming(engine, actor, 1)
+        with Session(engine) as db:
+            historical_pdfs = (db.get(DispatchDocument, order).pdf, db.get(ReceiptDocument, past_receipt).pdf)
     folder = tmp_path / 'pr43'
     backup.backup(engine, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
     restored = pg_databases(restricted=True)
     assert backup.restore(restored, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
-    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0024'
+    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0025'
     with Session(engine) as db:
         assert db.get(DispatchOrder, ident).reference == 'RASCUNHO CLEVO'
         commercial = db.get(CommercialPreparation, ident)
         assert commercial.customer == 'Cliente fictício'
         assert commercial.loading_date is None and commercial.carrier is None
+        if old_revision == 'ddn_0024':
+            assert biz.satisfied(db, pending) == 1
+            assert db.get(CustomerPending, pending).quantidade == 2
+            assert (db.get(DispatchDocument, order).pdf,
+                    db.get(ReceiptDocument, past_receipt).pdf) == historical_pdfs
+
+
+def test_clevo_runtime_receipt_confirms_two_pending_and_one_for_putaway(restricted_web):
+    app, owner, runtime, _, accounts, tokens = restricted_web
+    admin = accounts['admin'][0]
+    operator = accounts['operador'][0]
+    add_stock(owner, 'KNOWN', qty=0)
+    order, pending = shortage(runtime, admin, 2)
+    ident, line = incoming(runtime, operator, 3, do_confirm=False)
+    with Session(runtime) as db:
+        assert not db.scalar(text("SELECT has_table_privilege(current_user, 'customer_pending', 'UPDATE')"))
+        assert not db.scalar(text("SELECT has_table_privilege(current_user, 'pending_allocations', 'DELETE')"))
+        archived = db.get(DispatchDocument, order).pdf
+        preview = biz.incoming_plan(db, ident)
+        assert [(row['pending'].id if row['pending'] else None, row['quantidade'])
+                for row in preview] == [(pending, 2), (None, 1)]
+        assert db.get(ReceiptDocument, ident) is None
+    with TestClient(app) as client:
+        client.cookies.set('wms_session', tokens['operador'][0])
+        confirmed = client.post(f'/receipts/{ident}/confirm', data={
+            'csrf': tokens['operador'][1], 'context_id': '1', 'version': '1',
+        }, follow_redirects=False)
+        assert confirmed.status_code == 303
+        archive = client.get(f'/receipts/{ident}/document.pdf')
+        assert archive.status_code == 200 and archive.headers['content-type'] == 'application/pdf'
+        contents = pdf_text(archive.content)
+        assert 'CLIENTE FICTÍCIO' in contents and 'Stock normal' in contents
+        assert 'Total da carga: 3' in contents
+    with Session(runtime) as db:
+        assert db.get(CustomerPending, pending).quantidade == 2
+        assert biz.satisfied(db, pending) == 2
+        assert receipt.remaining(db, db.get(ReceiptLine, line)) == 1
+        assert db.get(DispatchDocument, order).pdf == archived
+        receipt.confirm_receipt(db, operator, ident, 1)
+        assert db.get(ReceiptDocument, ident).pdf == archive.content
+        assert len(biz.allocations(db, ident)) == 1
+
+
+@pytest.mark.parametrize('limited_by', ('pending', 'receipt'))
+def test_runtime_allocation_constraint_serializes_concurrent_writers(restricted_web, limited_by):
+    _, owner, runtime, _, accounts, _ = restricted_web
+    actor = accounts['admin'][0]
+    add_stock(owner, 'KNOWN', qty=0)
+    _, line = incoming(runtime, actor, 3)
+    other_line = incoming(runtime, actor, 3)[1] if limited_by == 'pending' else line
+    _, pending = shortage(runtime, actor, 3)
+    other_pending = shortage(runtime, actor, 3)[1] if limited_by == 'receipt' else pending
+    inputs = [(pending, line), (other_pending, other_line)]
+
+    gate = Barrier(2)
+
+    def allocate(pair):
+        with Session(runtime) as db:
+            db.add(PendingAllocation(pending_id=pair[0], receipt_line_id=pair[1], quantidade=2, actor='admin'))
+            db.flush()
+            gate.wait(timeout=10)
+            try:
+                db.commit()
+                return True
+            except IntegrityError as error:
+                assert error.orig.sqlstate == '23514'
+                assert 'Invalid pending allocation or duplicate pallets' in str(error.orig)
+                db.rollback()
+                return False
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(allocate, inputs))
+    assert sorted(results) == [False, True]
+    with Session(runtime) as db:
+        assert db.scalar(select(func.sum(PendingAllocation.quantidade))) == 2

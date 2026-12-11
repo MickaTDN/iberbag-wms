@@ -118,6 +118,18 @@ def read_data(connection):
         raise ValueError('Esquema diferente da v2.3: tabelas em falta, adicionais ou vistas. Rever manualmente.')
     if missing & CONTEXT_TABLES not in (set(),CONTEXT_TABLES):
         raise ValueError('Catálogo multicliente incompleto.')
+    commercial_fields = {'carrier': None, 'loading_date': None}
+    commercial_columns = ({c['name'] for c in inspector.get_columns('commercial_preparations')}
+                          if 'commercial_preparations' in names else set())
+    old_commercial = not (commercial_fields.keys() & commercial_columns)
+    old_receipts = ('receipt_lines' in missing or 'received_stacked' not in {
+        c['name'] for c in inspector.get_columns('receipt_lines')
+    })
+    commercial_revisions = {'ddn_0024', REVISION}  # ddn_0025 only replaces a function.
+    if old_commercial:
+        commercial_revisions = {'ddn_0022'}
+    elif old_receipts:
+        commercial_revisions = {'ddn_0023'}
     if 'alembic_version' in names:
         versions = frozenset(connection.execute(text('SELECT version_num FROM alembic_version')).scalars())
         if missing & CONTEXT_TABLES:
@@ -129,7 +141,7 @@ def read_data(connection):
             allowed = ({frozenset({'ddn_0002'}),frozenset({'ddn_0002','0007'}),frozenset({'ddn_security_0001'})}
                        if missing & NUMBER_TABLES else ({frozenset({'ddn_0003'})} if missing & VALMET_TABLES else
                        ({frozenset({'ddn_0004'}),frozenset({'ddn_0005'}),frozenset({'ddn_0006'})} if missing & PLANNING_TABLES else
-                       ({frozenset({'ddn_0007'})} if missing & SHIPPING_TABLES else ({frozenset({'ddn_0008'})} if missing & CONTROL_TABLES else ({frozenset({'ddn_0009'})} if missing & ROLL_TABLES else ({frozenset({'ddn_0010'})} if missing & IMPORT_TABLES else ({frozenset({'ddn_0011'})} if missing & NKT_TABLES else ({frozenset({'ddn_0012'})} if missing & NKT_RECEIVING_TABLES else ({frozenset({'ddn_0013'})} if missing & NKT_LOADING_TABLES else ({frozenset({'ddn_0014'})} if missing & NKT_INVENTORY_TABLES else ({frozenset({'ddn_0015'})} if missing & ALCOBRE_TABLES else ({frozenset({'ddn_0016'})} if missing & ALCOBRE_DISPATCH_TABLES else ({frozenset({'ddn_0017'})} if missing & ALCOBRE_INVENTORY_TABLES else ({frozenset({'ddn_0018'})} if 'stacked' not in {c['name'] for c in inspector.get_columns('stock')} else ({frozenset({'ddn_0019'})} if missing & SHARED_TABLES else ({frozenset({'ddn_0020'})} if missing & COSMO_TABLES else ({frozenset({'ddn_0021'})} if missing & PACKING_TABLES else {frozenset({REVISION})}))))))))))))))))))
+                       ({frozenset({'ddn_0007'})} if missing & SHIPPING_TABLES else ({frozenset({'ddn_0008'})} if missing & CONTROL_TABLES else ({frozenset({'ddn_0009'})} if missing & ROLL_TABLES else ({frozenset({'ddn_0010'})} if missing & IMPORT_TABLES else ({frozenset({'ddn_0011'})} if missing & NKT_TABLES else ({frozenset({'ddn_0012'})} if missing & NKT_RECEIVING_TABLES else ({frozenset({'ddn_0013'})} if missing & NKT_LOADING_TABLES else ({frozenset({'ddn_0014'})} if missing & NKT_INVENTORY_TABLES else ({frozenset({'ddn_0015'})} if missing & ALCOBRE_TABLES else ({frozenset({'ddn_0016'})} if missing & ALCOBRE_DISPATCH_TABLES else ({frozenset({'ddn_0017'})} if missing & ALCOBRE_INVENTORY_TABLES else ({frozenset({'ddn_0018'})} if 'stacked' not in {c['name'] for c in inspector.get_columns('stock')} else ({frozenset({'ddn_0019'})} if missing & SHARED_TABLES else ({frozenset({'ddn_0020'})} if missing & COSMO_TABLES else ({frozenset({'ddn_0021'})} if missing & PACKING_TABLES else {frozenset({r}) for r in commercial_revisions}))))))))))))))))))
         if versions not in allowed:
             raise ValueError('Revisão/heads incompatíveis com o esquema. Não usar stamp para contornar.')
     if connection.dialect.name == 'sqlite':
@@ -152,6 +164,10 @@ def read_data(connection):
                 if has_stacked:
                     raise ValueError('Estrutura de paletes sobrepostas incompleta: '+table.name)
                 defaults[field] = value
+        if table.name == 'receipt_lines' and old_receipts:
+            defaults['received_stacked'] = False
+        if table.name == 'commercial_preparations' and old_commercial:
+            defaults.update(commercial_fields)
         if table.name=='alcobre_dispatch_events' and missing & ALCOBRE_INVENTORY_TABLES:defaults.update(control_operation_id=None,local=None)
         if 'context_id' in table.c and 'context_id' not in columns:
             defaults['context_id']=1
@@ -250,7 +266,9 @@ def archive_inventory(connection, expected):
     # Project only additive default metadata when it exactly matches an authenticated
     # historical table digest. Never conceal pairs, new PDFs or typed preparations.
     pre_context_schema = not inspect(connection).has_table('storage_contexts')
-    for name, defaults in STACKED_DEFAULTS.items():
+    additive_defaults = {**STACKED_DEFAULTS, 'commercial_preparations': {'carrier': None, 'loading_date': None},
+                         'receipt_lines': {'received_stacked': False}}
+    for name, defaults in additive_defaults.items():
         old = expected.get('tables', {}).get(name)
         if old and fingerprint(data[name]) != old['sha256']:
             if all(all(row.get(k) == v for k,v in defaults.items()) for row in data[name]):

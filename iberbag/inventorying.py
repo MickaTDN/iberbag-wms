@@ -46,11 +46,21 @@ def check_clock(db,scope):
 
 
 @operation
-def create_inventory(db,actor,key,reference,kind,selected):
-    key=request_key(key); reference=required(reference,'Referência')
+def create_inventory(db,actor,key,reference,kind,selected,*,corridors=(),floor=False):
+    from .database import Corridor
+    key = request_key(key)
+    reference = required(reference, 'Referência') if reference is not None else None
+    if kind == 'partial' and (corridors or floor):
+        registered = set(db.scalars(select(Corridor.codigo)))
+        if not set(corridors) <= registered:
+            raise InventoryError('Selecionar corredores existentes.', 400)
+        selected = set(selected)
+        for code in db.scalars(select(Location.codigo).where(Location.active.is_(True))):
+            if (floor and is_floor(code)) or (len(code) == 4 and code[:1] in corridors and code[1:].isdigit()):
+                selected.add(code)
     previous=db.scalar(select(PhysicalInventory).where(PhysicalInventory.request_key==key))
     if previous:
-        if previous.created_by!=actor.id or previous.reference!=reference or previous.kind!=kind:
+        if previous.created_by!=actor.id or (reference is not None and previous.reference!=reference) or previous.kind!=kind:
             raise InventoryError('Pedido de inventário já utilizado.')
         original={s.local for s in scopes(db,previous.id)}
         if kind=='partial' and original!=set(selected): raise InventoryError('Âmbito diferente para a mesma chave.')
@@ -67,8 +77,10 @@ def create_inventory(db,actor,key,reference,kind,selected):
             if not db.scalar(select(Location.id).where(Location.codigo==code)) and not db.scalar(select(Stock.id).where(Stock.local==code,Stock.quantidade>0)):
                 raise InventoryError('Localização fora do catálogo e sem stock para conferir: '+code)
     else: raise InventoryError('Tipo de inventário inválido.',400)
-    inv=PhysicalInventory(request_key=key,reference=reference,kind=kind,created_by=actor.id)
+    inv=PhysicalInventory(request_key=key,reference=reference or "Inventário",kind=kind,created_by=actor.id)
     db.add(inv); db.flush()
+    if reference is None:
+        inv.reference = f'INV-{inv.id:06d}'
     for local in sorted(selected):
         db.add(InventoryScope(inventory_id=inv.id,local=local,clock=clock(db,local),baseline=json.dumps(snapshot(db,local),ensure_ascii=False)))
     db.add(Audit(username=actor.username,action='CRIAR_INVENTARIO',details=f'Inventário {inv.id}; {kind}; {len(selected)} localizações.'))

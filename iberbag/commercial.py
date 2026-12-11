@@ -6,6 +6,7 @@ Customer allocation is an accounting dispatch, not stock or a temporary reservat
 import hashlib
 import json
 from sqlalchemy import select, func, delete
+from sqlalchemy.orm import load_only
 from .database import (CommercialPreparation, MercadonaDestination, CustomerPending,
     PendingAllocation, AllocationCollection, Receipt, ReceiptLine, ReceiptDocument,
     DispatchOrder, DispatchLine, DispatchPick, IncompleteComposition, Stock, Audit, now_utc)
@@ -18,9 +19,13 @@ def context(db, order_id):
 
 
 @operation
-def save_preparation(db, actor, key, reference, customer, channel, rows, order_id=None, version=None):
+def save_preparation(db, actor, key, reference, customer, channel, rows, order_id=None, version=None, *, carrier=None, loading_date=None, review=False):
     """Rows are lot, whole pallets, destination (blank for ordinary customers)."""
-    key=request_key(key); reference=required(reference,'Encomenda'); customer=required(customer,'Cliente')
+    key = request_key(key)
+    reference = required(reference, 'Encomenda') if reference is not None else None
+    customer = required(customer, 'Cliente')
+    if carrier is not None:
+        carrier = required(carrier, 'Transportadora')
     if channel not in ('normal','mercadona'): raise ReceivingError('Tipo de preparação inválido.',400)
     if channel=='mercadona': customer='Mercadona'
     if not 1<=len(rows)<=20: raise ReceivingError('Indicar 1–20 linhas.',400)
@@ -28,14 +33,17 @@ def save_preparation(db, actor, key, reference, customer, channel, rows, order_i
     typed = enabled(db) and any(len(r)==4 for r in rows)
     values=[(resolve(db,required(r[0],'Lote')),required(r[0],'Lote'),quantity(r[1]),required(r[2],'Destino') if channel=='mercadona' else '',validate(db,r[3]) if len(r)==4 else False) for r in rows]
     if len({(l,d,t) for a,l,q,d,t in values})!=len(values): raise ReceivingError('Agrupar o mesmo lote/destino numa única linha.',400)
-    digest=hashlib.sha256(json.dumps([reference,customer,channel,[v if len(r)==4 else v[:4] for r,v in zip(rows,values)]],ensure_ascii=False).encode()).hexdigest()
+    payload = [reference, customer, channel, [v if len(r)==4 else v[:4] for r,v in zip(rows,values)]]
+    if carrier is not None or loading_date is not None:
+        payload += [carrier, loading_date.isoformat() if loading_date else None]
+    digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()
     if order_id is None:
         order=db.scalar(select(DispatchOrder).where(DispatchOrder.request_key==key))
         if order:
             owned(order,actor)
             if order.payload_hash!=digest or not context(db,order.id): raise ReceivingError('Pedido já utilizado com outros dados.')
             return order.id
-        order=DispatchOrder(request_key=key,reference=reference,payload_hash=digest,created_by=actor.id,office=True,version=1)
+        order=DispatchOrder(request_key=key,reference=reference or "Saída",payload_hash=digest,created_by=actor.id,office=True,version=1)
         db.add(order);db.flush()
         info=CommercialPreparation(order_id=order.id,customer=customer,channel=channel);db.add(info)
     else:
@@ -47,9 +55,12 @@ def save_preparation(db, actor, key, reference, customer, channel, rows, order_i
             info=CommercialPreparation(order_id=order.id,customer=customer,channel=channel);db.add(info)
         db.execute(delete(DispatchPick).where(DispatchPick.line_id.in_(select(DispatchLine.id).where(DispatchLine.order_id==order.id))))
         db.execute(delete(DispatchLine).where(DispatchLine.order_id==order.id))
-        order.reference,order.payload_hash,order.reviewed_at=reference,digest,None
+        order.reference,order.payload_hash,order.reviewed_at=reference or order.reference,digest,None
         order.version+=1
         info.customer,info.channel=customer,channel
+    if order_id is None and reference is None:
+        order.reference = f'SAÍDA-{order.id:06d}'
+    info.carrier, info.loading_date = carrier, loading_date
     order.typed_selection = bool(order.typed_selection) or typed
     db.flush()  # SQL child guards must see the strict parent policy before inserts.
     for artigo,lote,qty,dest,stacked in values:
@@ -58,6 +69,10 @@ def save_preparation(db, actor, key, reference, customer, channel, rows, order_i
         db.add(DispatchLine(order_id=order.id,artigo=artigo,lote=lote,quantidade=qty,destination=dest,stacked=stacked,
             destination_order=option.sort_order if option else 0,destination_highlight=option.highlighted if option else False))
     db.add(Audit(username=actor.username,action='RASCUNHO_COMERCIAL',details=f'Preparação {order.id}; cliente {customer}; {channel}; revisão {order.version}.'))
+    if review:
+        from .dispatching import review_preparation
+        db.flush()
+        review_preparation.__wrapped__(db, actor, order.id, order.version, typed_selection=True)
     return order.id
 
 
@@ -76,7 +91,8 @@ def allocated(db,line_id):
 def pending_rows(db):
     return db.execute(select(CustomerPending,DispatchLine,DispatchOrder,CommercialPreparation).join(
         DispatchLine,DispatchLine.id==CustomerPending.line_id).join(DispatchOrder,DispatchOrder.id==DispatchLine.order_id).join(
-        CommercialPreparation,CommercialPreparation.order_id==DispatchOrder.id).order_by(CustomerPending.created_at,CustomerPending.id)).all()
+        CommercialPreparation,CommercialPreparation.order_id==DispatchOrder.id).options(
+        load_only(CommercialPreparation.customer, CommercialPreparation.channel, raiseload=True)).order_by(CustomerPending.created_at,CustomerPending.id)).all()
 
 
 def incoming_plan(db,receipt_id):
@@ -85,16 +101,18 @@ def incoming_plan(db,receipt_id):
     for pending,line,order,info in pending_rows(db):
         balance=pending.quantidade-satisfied(db,pending.id)
         if balance>0: demands.append([pending,line,order,info,balance])
+    from .receiving import received_pairs
+    pairs = received_pairs(db, receipt_id)
     result=[]
     for line in db.scalars(select(ReceiptLine).where(ReceiptLine.receipt_id==receipt_id).order_by(ReceiptLine.id)):
         left=line.quantidade
         for item in demands:
             pending,old,order,info,balance=item
-            if old.lote!=line.lote or old.stacked or not balance: continue
+            if old.lote!=line.lote or old.stacked != (line.id in pairs) or not balance: continue
             if old.artigo!=line.artigo: raise ReceivingError('Pendente com artigo/lote contraditório; reconciliação administrativa necessária.')
             take=min(left,balance)
             if take:
-                result.append(dict(line=line,pending=pending,order=order,customer=info.customer,destination=old.destination,quantidade=take))
+                result.append(dict(line=line,dispatch_line=old,pending=pending,order=order,customer=info.customer,destination=old.destination,quantidade=take))
                 left-=take;item[4]-=take
         if left:result.append(dict(line=line,pending=None,order=None,customer='',destination='',quantidade=left))
     return result
@@ -106,7 +124,9 @@ def allocations(db,receipt_id=None):
         DispatchOrder,DispatchOrder.id==DispatchLine.order_id).join(CommercialPreparation,CommercialPreparation.order_id==DispatchOrder.id).join(
         ReceiptLine,ReceiptLine.id==PendingAllocation.receipt_line_id).join(Receipt,Receipt.id==ReceiptLine.receipt_id)
     if receipt_id is not None:query=query.where(Receipt.id==receipt_id)
-    return db.execute(query.order_by(PendingAllocation.id)).all()
+    return db.execute(query.options(
+        load_only(CommercialPreparation.customer, CommercialPreparation.channel, raiseload=True)
+    ).order_by(PendingAllocation.id)).all()
 
 
 def allocate_incoming(db,actor,receipt):
@@ -115,7 +135,7 @@ def allocate_incoming(db,actor,receipt):
     for item in incoming_plan(db,receipt.id):
         if not item['pending']:continue
         line=item['line']
-        if other_active(db,line,-1): raise ReceivingError('Reservas antigas interferem com pendentes deste lote. Resolver administrativamente antes da entrada.')
+        if other_active(db,item['dispatch_line'],-1): raise ReceivingError('Reservas antigas interferem com pendentes deste lote. Resolver administrativamente antes da entrada.')
         db.add(PendingAllocation(pending_id=item['pending'].id,receipt_line_id=line.id,quantidade=item['quantidade'],actor=actor.username))
         db.add(Audit(username=actor.username,action='ATRIBUIR_PENDENTE',details=f'Pendente {item["pending"].id}; entrada {receipt.id}; linha {line.id}; {item["quantidade"]} paletes carregadas contabilisticamente; separadas a aguardar recolha.'))
     db.flush()
@@ -126,14 +146,21 @@ def allocate_incoming(db,actor,receipt):
 def archive_receipt(db,receipt):
     from .commercial_pdf import render_receipt
     if db.get(ReceiptDocument,receipt.id): return
+    from .receiving import received_pairs
+    from .stacked import WARNING
+    pairs = received_pairs(db, receipt.id)
     rows=[]
     for alloc,pending,line,order,info,received,header in allocations(db,receipt.id):
         rows.append(dict(artigo=received.artigo,lote=received.lote,quantidade=alloc.quantidade,
             destination=info.customer+(' / '+line.destination if line.destination else ''),reference=order.reference,
-            status='Cliente — carregada contabilisticamente; separar para recolha'))
+            status='Cliente — carregada contabilisticamente; separar para recolha' + (f' · {WARNING}' if line.stacked else '')))
     for line in db.scalars(select(ReceiptLine).where(ReceiptLine.receipt_id==receipt.id).order_by(ReceiptLine.id)):
         qty=line.quantidade-allocated(db,line.id)
-        if qty:rows.append(dict(artigo=line.artigo,lote=line.lote,quantidade=qty,destination='Stock normal',reference='',status='Arrumação normal — registar localização no WMS'))
+        if qty:
+            stacked = line.id in pairs
+            rows.append(dict(artigo=line.artigo,lote=line.lote,quantidade=qty,
+                destination='Conjuntos sobrepostos' if stacked else 'Stock normal', reference='',
+                status=f'Chão · {WARNING}' if stacked else 'Arrumação normal — registar localização no WMS'))
     from .contexts import label
     receipt.ddn_label=label(db)
     pdf=render_receipt(receipt,rows)

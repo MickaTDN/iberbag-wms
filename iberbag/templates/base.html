@@ -24,12 +24,10 @@
       <a href="/putaway" class="{% if request.url.path.startswith('/putaway') %}active{% endif %}">Arrumação</a>
       <a href="/dispatches" class="{% if request.url.path.startswith('/dispatches') %}active{% endif %}">Saídas</a>
       <a href="/pending" class="{{ 'active' if request.url.path.startswith('/pending') else '' }}">Pendentes</a>
-      <a href="/compositions">Composições em rascunho</a>
-      <a href="/transfers" class="{% if request.url.path.startswith('/transfers') %}active{% endif %}">Transferências</a>
       <a href="/inventory" class="{% if request.url.path.startswith('/inventory') %}active{% endif %}">Inventário</a>
       {% endif %}
       {% if not office_valmet and not office_nkt and not office_alcobre and not office_cosmopak %}<a href="/stock" class="{% if request.url.path.startswith('/stock') %}active{% endif %}">▤ &nbsp; Consulta de stock</a>
-      <a href="/map" class="{% if request.url.path == '/map' %}active{% endif %}">▦ &nbsp; Mapa do armazém</a>
+      {% if not office_operations %}<a href="/map" class="{% if request.url.path == '/map' %}active{% endif %}">▦ &nbsp; Mapa do armazém</a>{% endif %}
       {% endif %}
     </nav>
     {% if office_cosmopak %}<p class="side-label">Cosmopak · Entradas planeadas, arrumação e aprovação no escritório.</p>{% elif office_alcobre %}<p class="side-label">Alcobre · Escritório · Bobines individuais, identificação e arrumação.</p>{% elif office_valmet %}<p class="side-label">Valmet · Escritório · Entradas, reservas, expedições e controlo físico.</p>{% elif office_nkt %}<p class="side-label">NKT · Escritório · Entradas, reservas, carregamentos por PEG e inventários por carga.</p>{% elif office_context and not office_operations %}<p class="side-label">Estrutura configurada. Processo específico ainda não implementado.</p>{% endif %}
@@ -40,7 +38,7 @@
       {% if request.url.path.startswith('/settings') or request.url.path in ['/users','/audit'] %}
       <div class="side-subnav" aria-label="Submenus de Definições">
         <a href="/settings/locations" class="{% if request.url.path.startswith('/settings/locations') or request.url.path.startswith('/settings/corridors') %}active{% endif %}">Localizações</a>
-        <a href="/settings/shared-locations">Partilha física Iberbag/Cosmopak</a><a href="/settings/clients">Clientes e armazéns</a>{% if office_operations %}<a href="/settings/mercadona">Destinos Mercadona</a>{% endif %}
+        <a href="/settings/shared-locations">Catálogo físico de Ovar</a><a href="/settings/clients">Clientes e armazéns</a>{% if office_operations %}<a href="/settings/mercadona">Destinos Mercadona</a>{% endif %}
         <a href="/users" class="{% if request.url.path == '/users' %}active{% endif %}">Utilizadores</a>
         <a href="/audit" class="{% if request.url.path == '/audit' %}active{% endif %}">Registo de atividade</a>
       </div>

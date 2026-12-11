@@ -226,7 +226,7 @@ def test_shared_migration19_and_encrypted_restore_preserve_history_and_pending_o
     with engine.connect() as conn:before=transfer.inventory(transfer.read_data(conn))
     folder=tmp_path/'before20';backup.backup(engine,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)
     assert backup.restore(verified,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0022'
+    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0025'
     with engine.connect() as conn:assert transfer.inventory(transfer.read_data(conn))==before
     activate(engine,actor);activate(engine,actor,'A102');logistics_fixture(engine)
     order=prepare(engine,actor);other=receive(engine,actor,3);pending=hold(engine,actor,other,3,'A102')
@@ -359,3 +359,40 @@ def test_shared_seed_identities_use_resolved_contexts_and_reject_name_impostors(
             assert p.physical_statuses(db)=={}
         with engine.begin() as conn,pytest.raises(IntegrityError):
             conn.execute(text('INSERT INTO physical_location_access(physical_id,context_id) SELECT id,:ctx FROM physical_locations'),{'ctx':ctx})
+
+
+def test_complete_catalogue_upgrade_is_atomic_and_shares_new_racks(pg_databases):
+    from alembic import command
+    from iberbag.contexts import seed_contexts
+    from iberbag.migrations import config
+    from iberbag.security import set_password
+    from iberbag.warehouse_settings import add_corridor
+
+    engine = pg_databases(restricted=True)
+    with engine.begin() as conn:
+        cfg = config()
+        cfg.attributes['connection'] = conn
+        command.upgrade(cfg, 'head')
+    with scoped(engine) as db:
+        seed_contexts(db)
+        user = m.User(username='ficticia', display_name='Fictícia', role='admin', active=True)
+        set_password(user, secrets.token_urlsafe(24))
+        db.add_all([user, m.Corridor(codigo='A', andares=1, posicoes=2),
+                    m.Location(codigo='A101', capacidade=1), m.Location(codigo='A102', capacidade=2)])
+        db.commit()
+        actor = user.id
+        with pytest.raises(r.ReceivingError, match='A102'):
+            p.reconcile_common_catalogue(db, actor, 'Conferência fictícia', True)
+        assert p.common_state(db, 'A101') is None
+        assert not p.common_catalogue_enabled(db)
+        second = db.scalar(select(m.Location).where(m.Location.codigo == 'A102'))
+        second.capacidade = 1
+        db.commit()
+        p.reconcile_common_catalogue(db, actor, 'Conferência fictícia', True)
+        assert p.common_catalogue_enabled(db)
+        assert p.common_state(db, 'A101')['state'] == p.common_state(db, 'A102')['state'] == 'free'
+        add_corridor(db, user.username, 'B', 1, 1)
+        assert p.common_state(db, 'B101')['capacity'] == 1
+    with scoped(engine, 3) as db:
+        assert set(p.physical_statuses(db)) == {'A101', 'A102', 'B101'}
+        assert not db.scalars(select(m.Stock)).all()

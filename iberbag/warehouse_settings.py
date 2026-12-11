@@ -128,6 +128,8 @@ def add_corridor(db: Session, user, code, floors, positions):
     existing = set(db.scalars(select(Location.codigo).where(Location.codigo.in_(wanted))).all())
     db.add(Corridor(codigo=code, andares=floors, posicoes=positions))
     db.add_all([Location(codigo=c, capacidade=1) for c in sorted(wanted-existing)])
+    from .physical_locations import share_new_catalogue_locations
+    share_new_catalogue_locations(db, user, wanted)
     audit(db, user, 'CRIAR_CORREDOR', f'{code}: {floors} andares, {positions} posições/andar.')
     db.commit()
     return code
@@ -159,6 +161,8 @@ def update_corridor(db: Session, user, code, floors, positions):
     for c in sorted(desired - set(existing)):
         db.add(Location(codigo=c, capacidade=1))
     current.andares, current.posicoes = floors, positions
+    from .physical_locations import share_new_catalogue_locations
+    share_new_catalogue_locations(db, user, desired - set(existing))
     audit(db, user, 'ALTERAR_CORREDOR', f'{code}: {floors} andares, {positions} posições/andar; adicionadas {len(desired-set(existing))}; removidas {len(drop)}.')
     db.commit()
 
@@ -188,6 +192,8 @@ def add_location(db: Session, user, code):
     if occupied(db, [code]):
         raise WarehouseError('Há stock nesta posição sem registo no catálogo; verifica-o primeiro.')
     db.add(Location(codigo=code, capacidade=None if is_floor(code) else 1))
+    from .physical_locations import share_new_catalogue_locations
+    share_new_catalogue_locations(db, user, [code])
     audit(db, user, 'CRIAR_LOCALIZACAO', code)
     db.commit()
     return code

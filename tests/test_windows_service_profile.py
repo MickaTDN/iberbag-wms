@@ -36,3 +36,27 @@ def test_windows_component_advisory_gate_refuses_every_applicable_issue():
     assert audit(lambda url:[])==set()
     with pytest.raises(ValueError):audit(lambda url:[{'ghsa_id':'GHSA-4f7c-pmjv-c25w'}])
     with pytest.raises(ValueError):audit(lambda url:[{'ghsa_id':'GHSA-UNREVIEWED'}])
+
+
+def test_restore_profile_requires_sealed_proof_and_uses_exact_database():
+    from iberbag.schema_revision import REVISION
+    from sqlalchemy.engine import make_url
+
+    database = 'ddn_wms_restore_pr43_test'
+    settings = dict(profile(), database=database)
+    proof = dict(mode='homologacao', database=database, port=55433, revision=REVISION,
+                 owner='ddn_wms_owner', oid=1234, system_identifier='7123456789', archive_sha256='a'*64)
+    encoded = base64.b64encode(b'fictional-runtime').decode()
+    with pytest.raises(ValueError):
+        configure(settings, encoded)
+    with pytest.MonkeyPatch.context() as environment:
+        environment.setenv('WMS_DATABASE_URL', 'unrelated')
+        url = configure(settings, encoded, proof)
+        assert url.database == database and url.username == 'ddn_wms_runtime'
+        assert make_url(os.environ['WMS_DATABASE_URL']).host == '127.0.0.1'
+    for override in ({'database': 'ddn_wms_restore_pr44_test'}, {'owner': 'postgres'},
+                     {'revision': 'ddn_0024'}, {'system_identifier': 'x'}, {'archive_sha256': ''}):
+        with pytest.raises(ValueError):
+            configure(settings, encoded, dict(proof, **override))
+    with pytest.raises(ValueError):
+        configure(dict(settings, database='production_test'), encoded, dict(proof, database='production_test'))

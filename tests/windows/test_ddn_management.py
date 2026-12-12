@@ -44,7 +44,7 @@ def test_management_native_acl_refuses_user_writable_control_files(tmp_path,unsa
     assert result.returncode==(1 if unsafe else 0)
 
 
-@pytest.mark.parametrize('case',['status','start','forged_gva','gva_dependency','path_mismatch','firewall','existing_rule','health_wrong','certificate_failure'])
+@pytest.mark.parametrize('case',['status','start','stop','restart','forged_gva','gva_dependency','path_mismatch','firewall','existing_rule','health_wrong','certificate_failure'])
 def test_management_simulated_scm_only_starts_verified_ddn_services(tmp_path,case):
     import hashlib,json
     deployment=tmp_path/'DDN';deployment.mkdir()
@@ -67,7 +67,7 @@ function Get-CimInstance($ClassName,$Filter) {
 }
 function Read-Host($Prompt){return 'DDN ENSAIO'}
 function Start-Service($Name){Add-Content -LiteralPath $log -Value $Name}
-function Stop-Service($Name){throw 'Unexpected stop'}
+function Stop-Service($Name){Add-Content -LiteralPath $log -Value ("Stop "+$Name)}
 function Get-Service($Name){$dependencies=@();if($external){$dependencies=@([pscustomobject]@{Name='GVA-SERVICE'})};$s=[pscustomobject]@{RequiredServices=$dependencies};$s|Add-Member ScriptMethod WaitForStatus {param($state,$timeout)};return $s}
 function Invoke-RestMethod($Uri,$TimeoutSec) {
     if($Uri -ne 'https://ddn.invalid:8447/health' -or $TimeoutSec -ne 10){throw 'Unexpected request'}
@@ -81,13 +81,15 @@ function New-NetFirewallRule($Name,$DisplayName,$Direction,$Action,$Protocol,$Lo
 }
 
 '''
-    action='Firewall' if case in ('firewall','existing_rule','health_wrong','certificate_failure') else ('Status' if case=='status' else 'Start')
+    action='Firewall' if case in ('firewall','existing_rule','health_wrong','certificate_failure') else (case.capitalize() if case in ('status','start','stop','restart') else 'Start')
     result=run_ps(prefix+mocks+';$env:PSModulePath='+quote(tmp_path/'untrusted-modules')+';& '+quote(ROOT/'windows/gestao.ps1')+' -Action '+action+' -Configuration '+quote(config))
     assert result.returncode==(1 if case in ('forged_gva','gva_dependency','path_mismatch','existing_rule','health_wrong','certificate_failure') else 0),result.stderr.decode(errors='replace')
     if case=='firewall':
         assert json.loads(log.read_text(encoding='utf-8-sig'))==dict(name='DDNWMS-Test-HTTPS',direction='Inbound',action='Allow',protocol='TCP',port=8447,remote='LocalSubnet',profile='Private',program=str(binary))
     else:
-        assert (log.read_text().splitlines() if log.exists() else [])==(names if case=='start' else [])
+        stopped = ['Stop '+name for name in reversed(names)] if case in ('stop','restart') else []
+        started = names if case in ('start','restart') else []
+        assert (log.read_text().splitlines() if log.exists() else []) == stopped + started
 
 
 def test_assistant_shortcut_native_creation_and_repeat_preserves_file(tmp_path):
@@ -100,3 +102,35 @@ def test_assistant_shortcut_native_creation_and_repeat_preserves_file(tmp_path):
     assert run_ps(code).returncode==0
     link=desktop/'DDN WMS - Assistente de ensaio.lnk';original=link.read_bytes()
     assert run_ps(code).returncode==1 and link.read_bytes()==original
+
+def test_partial_cleanup_refuses_foreign_identity_and_stops_in_dependency_order(tmp_path):
+    log = tmp_path / 'cleanup.txt'
+    prefix = r"""
+function Get-CimInstance($ClassName,$Filter) {
+    $name=[regex]::Match($Filter,"Name='([^']+)'").Groups[1].Value
+    $path='DDN '+$name
+    if($name -eq 'DDNWMS-Test-WMS'){$path='GVA - NEVER TOUCH'}
+    [pscustomobject]@{Name=$name;PathName=$path;StartName='DDN virtual'}
+}
+function Invoke-CimMethod($InputObject,$MethodName,$Arguments) {
+    if($Arguments.StartMode -ne 'Manual'){throw 'Unexpected start mode'}
+}
+function Stop-Service($Name,$ErrorAction) {
+    Add-Content -LiteralPath $log -Value $Name
+}
+"""
+    script = ROOT / 'windows/provisionar_servicos.ps1'
+    code = prefix+";$log="+quote(log)+";$t=$null;$e=$null;"
+    code += "$ast=[Management.Automation.Language.Parser]::ParseFile("+quote(script)+",[ref]$t,[ref]$e);"
+    code += r"""
+if($e.Count){exit 9}
+$f=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Stop-DDNCreatedServices'},$true)
+Invoke-Expression $f.Extent.Text
+$entries=@('DDNWMS-Test-Postgres','DDNWMS-Test-WMS','DDNWMS-Test-HTTPS') | ForEach-Object {
+    @{name=$_;imagePath=('DDN '+$_);account='DDN virtual'}
+}
+Stop-DDNCreatedServices $entries
+"""
+    result = run_ps(code)
+    assert result.returncode == 0, result.stderr.decode(errors='replace')
+    assert log.read_text().splitlines() == ['DDNWMS-Test-HTTPS', 'DDNWMS-Test-Postgres']

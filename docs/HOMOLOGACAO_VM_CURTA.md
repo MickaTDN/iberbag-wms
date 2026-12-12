@@ -195,3 +195,105 @@ ddn_0025 com a conta de manutenção. Manter as permissões restritas do runtime
 Retomar a receção em rascunho e confirmar com a conta normal de operação. No ensaio
 de três paletes, conferir duas atribuídas ao pendente, uma por arrumar e o PDF da
 entrada. Confirmar que os documentos já arquivados permanecem iguais.
+
+## Transição no Clevo do processo manual para SCM
+
+Destino deste ensaio: Windows 10 22H2, PostgreSQL 17 em `127.0.0.1:55433`, base
+`ddn_wms_restore_pr43_test`, conta `ddn_wms_runtime` e owner dedicado já existentes.
+O WMS usa `127.0.0.1:8100` e o Caddy serve HTTPS em 8447. Executar só com dados
+sintéticos e com os meios de recuperação e a janela de paragem aprovados.
+
+1. Registar o estado dos seis serviços GVA, portas, caminhos e contas antes da
+   operação. Preservar a configuração da GVA. Confirmar que os três nomes
+   `DDNWMS-Test-Postgres`, `DDNWMS-Test-WMS` e `DDNWMS-Test-HTTPS` estão livres.
+   Guardar cópia privada do estado manual, do cluster DDN e do material TLS DDN.
+2. Verificar ZIP, COMMIT e SHA-256 do manifesto pelo log do workflow. Preparar uma
+   pasta protegida nova em `C:\Program Files\DDN WMS Ensaio` com os componentes
+   oficiais PostgreSQL 17 aprovados e o Python 3.12. Preparar o ambiente pela opção 1
+   do assistente enquanto as portas DDN estão livres. Se necessário, parar
+   temporariamente o PostgreSQL manual pelo `pg_ctl` DDN com o caminho exato do
+   cluster. Voltar a arrancar apenas o PostgreSQL manual em loopback para atualizar
+   e aprovar a base. Preservar o ambiente manual anterior.
+3. Com WMS e Caddy manuais parados, verificar que o PostgreSQL manual abre a base
+   certa. Usar a conta **owner já existente**, após backup cifrado e restauro
+   reconciliado. Num PowerShell dedicado à manutenção, com a sessão livre de
+   configurações `PG*` e `WMS_*` herdadas, executar a pré-visualização no Python
+   aprovado do pacote (ajustar o caminho se a opção 4 criou outra venv):
+
+   ```powershell
+   Set-Location 'C:\Program Files\DDN WMS Ensaio'
+   $python = '.\.ddn-venv\Scripts\python.exe'
+   $env:WMS_DB_HOST = '127.0.0.1'
+   $env:WMS_DB_PORT = '55433'
+   $env:WMS_DB_NAME = 'ddn_wms_restore_pr43_test'
+   $env:WMS_DB_USER = 'ddn_wms_owner'
+   & $python -m iberbag.server upgrade-preview
+   ```
+
+   Usar o nome exato do owner existente. Confirmar `from=ddn_0024` e
+   `to=ddn_0025`; depois executar `& $python -m iberbag.server upgrade-apply
+   --backup-folder 'C:\CAMINHO-PRIVADO-DO-BACKUP-VERIFICADO'` na mesma sessão.
+   Se já estiver em `ddn_0025`, basta a pré-visualização. Conferir revisão,
+   histórico e PDFs e validar os privilégios do runtime existente. Fechar essa
+   sessão antes de executar o provisionador.
+4. Preservar o cluster em `C:\ProgramData\DDNWMS-Ensaio\postgres`. O procedimento
+   exige este caminho e a distribuição aprovada do instalador, com hash igual ao
+   binário do processo PostgreSQL manual. Registar o identificador decimal real de
+   `pg_controldata -D C:\ProgramData\DDNWMS-Ensaio\postgres`, sem copiar um ID de
+   outro cluster. Em `DDN_CLUSTER.json` protegido no cluster, usar `mode`
+   `homologacao`, `database` `ddn_wms_restore_pr43_test`, `port` `55433` e esse
+   `system_identifier` como texto. Manter `DDN_ENSAIO.json` e `DDN_LOCAL.json` com
+   a base padrão do assistente. A seleção SCM do restauro provém da aprovação.
+5. Obter o SHA-256 independente do backup cifrado sintético e o seu relatório
+   `restore-*.json` reconciliado. A aprovação verifica a cifra e compara **todo**
+   o inventário atual da base com o manifesto autenticado. Se houve movimentos
+   após o restauro, fazer novo backup cifrado da base de ensaio e ensaiar o
+   restauro numa **base de verificação separada** antes de usar esse backup.
+   Guardar a evidência à parte na ACL privada do responsável. Ainda com só o
+   PostgreSQL manual a correr, num Windows PowerShell elevado pela via normal,
+   executar:
+
+   ```powershell
+   & 'C:\Program Files\DDN WMS Ensaio\windows\provisionar_servicos.ps1' `
+     -ApproveRestoredDatabase ddn_wms_restore_pr43_test `
+     -BackupDirectory 'C:\CAMINHO-PRIVADO-DO-BACKUP-VERIFICADO'
+   ```
+
+   Substituir o caminho pelo da evidência. Aceitar o manifesto do pacote obtido
+   pelo canal independente e responder aos pedidos de proveniência, cifra e
+   credencial owner. A operação é de leitura na base e cria
+   `DDN_RESTORE_APPROVED.json` protegido, com identidade do cluster, base e OID.
+   O instalador sela esta prova por DPAPI para o SID WMS e revalida o destino
+   efetivo e os privilégios em cada arranque. Se a aprovação falhar, preservar
+   a evidência e rever estado e origem antes de repetir.
+6. Preparar `C:\ProgramData\DDNWMS-Ensaio\tls` com ACL administrativa protegida.
+   Reutilizar `server.crt` e `server.key` de servidor DDN. Para CRL, adicionar só
+   o certificado **público** emissor `issuer.crt` em PEM e `public-crl\ddn.crl` em
+   DER. Essa subpasta deve conter apenas a CRL. Guardar a chave privada da CA
+   fora das pastas DDN dos serviços. Em `DDN_HTTPS.json` protegido pôr o DNS do
+   certificado como `hostname` e, em `crl_path`, o caminho exato do CDP
+   `http://127.0.0.1:8480` já inscrito no certificado (por exemplo,
+   `/pki/ddn.crl`). Manter a confiança e a política TLS normais. Este CDP é local
+   ao Clevo e não fornece validação de revogação a clientes remotos.
+7. Parar o PostgreSQL manual pelo `pg_ctl` DDN no cluster exato. Confirmar saída
+   limpa e portas 55433, 8100, 8447 e 8480 livres. Parar também o servidor HTTP
+   manual da CRL, se separado, pelo seu processo DDN identificado. Executar
+   `GESTAO_DDN.bat → 7` com UAC visível. Confirmar o destino de ensaio e introduzir
+   só a senha runtime existente quando pedida. O instalador reutiliza os dados
+   e credenciais PostgreSQL, cria três serviços DDN e separa os logs/temporários
+   SCM dos manuais. Não executar `initdb`, recriar roles ou eliminar ficheiros
+   do cluster. Nenhuma regra de firewall ou trust store é alterada por esta opção.
+8. Validar o estado SCM, `/health` HTTP e HTTPS, o bind loopback de 55433, 8100 e
+   8480 e a CRL em caminho único servida pelo processo Caddy de 8447. Confirmar a
+   validação HTTPS com revogação no Clevo e que a CRL não responde por endereço
+   LAN. Confirmar arranque e paragem na ordem de dependências, autenticação,
+   reconciliação do stock/PDF, reinício físico, repetição da instalação sem
+   mudanças e os seis serviços GVA no mesmo estado. Dar a operação por concluída
+   só após estas provas.
+9. Em falha parcial, guardar `DDN_INSTALLATION.json`, logs DDN, hashes e estados.
+   O instalador tenta pôr Manual/parados só os serviços criados e com identidade
+   comprovada, na ordem HTTPS → WMS → PostgreSQL. Rever antes de voltar a arrancar
+   os processos manuais, que só podem usar as portas com os serviços DDN parados.
+   Não retirar provas, remover serviços nem voltar a tentar a instalação sem
+   reconciliação técnica. A rotação futura da CRL requer nova validação de
+   certificado, ficheiro e configuração no ensaio.

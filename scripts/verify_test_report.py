@@ -624,4 +624,12 @@ def main():
     if not result['valid']:raise SystemExit('Testes obrigatórios não comprovados; revisão recusada.')
 
 
+REQUIRED_POSTGRES.add('test_windows_restore.test_scm_approval_reconciles_real_restored_postgres_and_restricted_runtime')
+REQUIRED_WINDOWS.update({
+    'test_windows_crl.test_local_crl_validates_issuer_cdp_expiry_and_revocation',
+    'test_windows_restore.test_restore_requires_authenticated_manifest_and_matching_report',
+    'test_windows_service_profile.test_restore_profile_requires_sealed_proof_and_uses_exact_database',
+    'test_ddn_management.test_partial_cleanup_refuses_foreign_identity_and_stops_in_dependency_order',
+})
+
 if __name__=='__main__':main()

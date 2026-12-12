@@ -1,5 +1,6 @@
 # Run only by the protected launcher after visible UAC. No production mode.
-param([string]$Root=(Join-Path $env:ProgramFiles 'DDN WMS Ensaio'))
+param([string]$Root=(Join-Path $env:ProgramFiles 'DDN WMS Ensaio'),
+      [string]$ApproveRestoredDatabase,[string]$BackupDirectory)
 $ErrorActionPreference='Stop'
 $env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')
 $entries=@()
@@ -9,6 +10,29 @@ function Write-DDNNew([string]$Path,[string]$Text){
     $stream=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try{$bytes=[Text.Encoding]::UTF8.GetBytes($Text);$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
 }
+function New-DDNCaddyfile([string]$Hostname,[int]$HttpsPort,[int]$HttpPort,[string]$TlsDirectory,[string]$CrlPath) {
+    $caddyText="{`n admin off`n auto_https off`n servers {`n  protocols h1 h2`n }`n}`nhttps://$($Hostname):$($HttpsPort) {`n tls `"$($TlsDirectory.Replace('\','/'))/server.crt`" `"$($TlsDirectory.Replace('\','/'))/server.key`"`n reverse_proxy 127.0.0.1:$($HttpPort)`n}`n"
+    if($CrlPath){
+        $publicPath=(Join-Path $TlsDirectory 'public-crl').Replace('\','/')
+        $caddyText+="http://127.0.0.1:8480 {`n bind 127.0.0.1`n handle $CrlPath {`n  root * `"$publicPath`"`n  rewrite * /ddn.crl`n  header Content-Type application/pkix-crl`n  file_server`n }`n handle {`n  respond 404`n }`n}`n"
+    }
+    return $caddyText
+}
+
+function Stop-DDNCreatedServices($CreatedEntries) {
+    foreach($name in @('DDNWMS-Test-HTTPS','DDNWMS-Test-WMS','DDNWMS-Test-Postgres')){
+        $entry=$CreatedEntries | Where-Object name -ceq $name
+        if(-not $entry){continue}
+        try{
+            $service=Get-CimInstance Win32_Service -Filter ("Name='"+$entry.name+"'")
+            if($service -and $service.PathName -ceq $entry.imagePath -and $service.StartName -ceq $entry.account){
+                Invoke-CimMethod -InputObject $service -MethodName Change -Arguments @{StartMode='Manual'}|Out-Null
+                Stop-Service -Name $entry.name -ErrorAction Stop
+            }
+        }catch{Write-Host 'DDN_PARTIAL_SERVICE_REQUIRES_MANUAL_STATE_CHECK'}
+    }
+}
+
 try {
     # Load the already reviewed read-only ownership guard without running its main.
     $tokens=$null;$errors=$null
@@ -37,12 +61,29 @@ try {
     Assert-Protected $settingsPath
     $settings=Read-DDNJson $settingsPath
     if($settings.database -cne 'ddn_wms_ensaio_test' -or $settings.user -cne 'ddn_wms_runtime'){Stop-DDNInstall 'DDN_TEST_ONLY'}
+    $approvalOnly=-not [string]::IsNullOrEmpty($ApproveRestoredDatabase)
+    if($approvalOnly -ne (-not [string]::IsNullOrEmpty($BackupDirectory))){Stop-DDNInstall 'DDN_RESTORE_ARGUMENTS'}
+    $restorePath=Join-Path $Root 'DDN_RESTORE_APPROVED.json'
+    $restore=$null
+    if(Test-Path -LiteralPath $restorePath){
+        if($approvalOnly){Stop-DDNInstall 'DDN_RESTORE_PROOF_EXISTS'}
+        Assert-Protected $restorePath
+        $restore=Read-DDNJson $restorePath
+        if($restore.mode -cne 'homologacao' -or $restore.database -cnotmatch '^ddn_wms_restore_pr[0-9]{1,20}_test$' -or $restore.port -ne $settings.postgres){Stop-DDNInstall 'DDN_RESTORE_PROOF'}
+        $settings.database=$restore.database
+    }
+    if($approvalOnly){
+        if($ApproveRestoredDatabase -cnotmatch '^ddn_wms_restore_pr[0-9]{1,20}_test$' -or $settings.postgres -ne 55433){Stop-DDNInstall 'DDN_RESTORE_TARGET'}
+        $settings.database=$ApproveRestoredDatabase
+    }
     $ports=@($settings.postgres,$settings.http,$settings.https)
     if(@($ports | Select-Object -Unique).Count -ne 3){Stop-DDNInstall 'DDN_PORTS'}
-    foreach($port in $ports){if($port -isnot [int] -and $port -isnot [long]){Stop-DDNInstall 'DDN_PORTS'};if($port -lt 1024 -or $port -gt 65535 -or $port -in @(5432,8000,55432,8765,8443)){Stop-DDNInstall 'DDN_PORTS'}}
+    foreach($port in $ports){if($port -isnot [int] -and $port -isnot [long]){Stop-DDNInstall 'DDN_PORTS'};if($port -lt 1024 -or $port -gt 65535 -or $port -in @(5432,8000,55432,8765,8443,8480)){Stop-DDNInstall 'DDN_PORTS'}}
     $registry=Join-Path $Root 'DDN_SERVICES.json'
     if(Test-Path -LiteralPath $registry){
+        if($approvalOnly){Stop-DDNInstall 'DDN_ALREADY_REGISTERED'}
         $old=Read-DDNJson $registry
+        if($old.ports.database -cne $settings.database){Stop-DDNInstall 'DDN_EXISTING_DATABASE_CHANGED'}
         if($old.settingsHash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $settingsPath).Hash){Stop-DDNInstall 'DDN_EXISTING_SETTINGS_CHANGED'}
         foreach($entry in $old.files.PSObject.Properties){if((Get-FileHash -Algorithm SHA256 -LiteralPath $entry.Name).Hash -ne $entry.Value){Stop-DDNInstall 'DDN_EXISTING_FILES_CHANGED'}}
         & (Join-Path $PSScriptRoot 'gestao.ps1') -Action Status -Configuration $registry
@@ -53,7 +94,9 @@ try {
     if(Test-Path -LiteralPath $journal){Stop-DDNInstall 'DDN_PARTIAL_PRESERVED_TECHNICAL_REVIEW'}
     $names=@('DDNWMS-Test-Postgres','DDNWMS-Test-WMS','DDNWMS-Test-HTTPS')
     foreach($name in $names){if(Get-Service -Name $name -ErrorAction SilentlyContinue){Stop-DDNInstall 'DDN_NAME_COLLISION'}}
-    foreach($port in $ports){if(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue){Stop-DDNInstall 'DDN_PORT_OCCUPIED'}}
+    foreach($port in $ports){
+        if($approvalOnly -and $port -eq $settings.postgres){continue}
+        if(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue){Stop-DDNInstall 'DDN_PORT_OCCUPIED'}}
     $framework=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full')
     if(-not $framework -or [int]$framework.GetValue('Release') -lt 528040){Stop-DDNInstall 'DDN_FRAMEWORK_48_REQUIRED'}
     $framework.Dispose()
@@ -88,7 +131,9 @@ try {
     Assert-Protected $data
     $pgdata=Join-Path $data 'postgres'
     Assert-Protected $pgdata
-    if(Test-Path -LiteralPath (Join-Path $pgdata 'postmaster.pid')){Stop-DDNInstall 'DDN_CLUSTER_MUST_BE_STOPPED'}
+    Assert-Protected $pgdata
+    $pidPath=Join-Path $pgdata 'postmaster.pid'
+    if(-not $approvalOnly -and (Test-Path -LiteralPath $pidPath)){Stop-DDNInstall 'DDN_CLUSTER_MUST_BE_STOPPED'}
     $markerPath=Join-Path $pgdata 'DDN_CLUSTER.json';Assert-Protected $markerPath
     $marker=Read-DDNJson $markerPath
     if($marker.mode -ne 'homologacao' -or $marker.database -cne $settings.database -or $marker.port -ne $settings.postgres -or $marker.system_identifier -notmatch '^[0-9]+$'){Stop-DDNInstall 'DDN_CLUSTER_PROOF'}
@@ -101,6 +146,25 @@ try {
     foreach($key in @(Get-ChildItem Env:PG*)) {Remove-Item -LiteralPath ('Env:'+ $key.Name)}
     $controlText=& $control -D $pgdata 2>&1
     if($LASTEXITCODE -ne 0 -or ($controlText -join "`n") -notmatch ('(?m)^Database system identifier:\s*'+[regex]::Escape($marker.system_identifier)+'\s*$')){Stop-DDNInstall 'DDN_CLUSTER_ID'}
+    if($restore -and $restore.system_identifier -cne $marker.system_identifier){Stop-DDNInstall 'DDN_RESTORE_CLUSTER'}
+    if($approvalOnly){
+        # The manual listener must be this very cluster and run the approved binary.
+        $pidFile=Get-Content -LiteralPath $pidPath
+        $listeners=@(Get-NetTCPConnection -LocalPort $settings.postgres -State Listen)
+        if($pidFile.Count -lt 4 -or $pidFile[0] -notmatch '^[1-9][0-9]*$' -or
+           [IO.Path]::GetFullPath($pidFile[1]) -ine $pgdata -or $pidFile[3] -ne [string]$settings.postgres -or
+           -not $listeners.Count -or @($listeners | Where-Object { $_.LocalAddress -ne '127.0.0.1' -or $_.OwningProcess -ne [int]$pidFile[0] }).Count){Stop-DDNInstall 'DDN_MANUAL_CLUSTER_IDENTITY'}
+        $process=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$pidFile[0])
+        if(-not $process.ExecutablePath -or
+           (Get-FileHash -Algorithm SHA256 -LiteralPath $process.ExecutablePath).Hash -ne
+           (Get-FileHash -Algorithm SHA256 -LiteralPath $postgres).Hash){Stop-DDNInstall 'DDN_MANUAL_BINARY'}
+        & $python -I -B (Join-Path $PSScriptRoot 'service_bootstrap.py') --approve-restore --database $settings.database --system-identifier $marker.system_identifier --backup-directory $BackupDirectory --output $restorePath
+        if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_RESTORE_NOT_RECONCILED'}
+        Set-DDNPrivateAcl $restorePath 'S-1-5-32-544' 'FullControl'
+        Assert-Protected $restorePath
+        Write-Host 'DDN_RESTORE_APPROVED. Parar o PostgreSQL manual antes de instalar os servicos.'
+        exit 0
+    }
     $tls=Join-Path $data 'tls'
     Assert-Protected $tls
     foreach($file in @('server.crt','server.key')){
@@ -110,8 +174,32 @@ try {
     $networkPath=Join-Path $Root 'DDN_HTTPS.json';Assert-Protected $networkPath
     $network=Read-DDNJson $networkPath
     if($network.hostname -notmatch '^[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?$'){Stop-DDNInstall 'DDN_DNS'}
+    $crl=$null
+    if($network.PSObject.Properties['crl_path']){
+        if($network.crl_path -cnotmatch '^/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.crl$'){Stop-DDNInstall 'DDN_CRL_PATH'}
+        if(Get-NetTCPConnection -LocalPort 8480 -State Listen -ErrorAction SilentlyContinue){Stop-DDNInstall 'DDN_CRL_PORT_OCCUPIED'}
+        foreach($item in (Get-ChildItem -LiteralPath $tls -Force)){
+            if($item.Name -cnotin @('server.crt','server.key','issuer.crt','public-crl')){Stop-DDNInstall 'DDN_TLS_UNEXPECTED_RESOURCE'}
+        }
+        $crlDirectory=Join-Path $tls 'public-crl'
+        $crlFile=Join-Path $crlDirectory 'ddn.crl'
+        foreach($path in @($crlDirectory,$crlFile,(Join-Path $tls 'issuer.crt'))){
+            Assert-Protected $path
+            foreach($rule in (Get-Acl -LiteralPath $path).Access){
+                if($rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-18','S-1-5-32-544')){Stop-DDNInstall 'DDN_CRL_PRIVATE'}
+            }
+        }
+        $contents=@(Get-ChildItem -LiteralPath $crlDirectory -Force)
+        if($contents.Count -ne 1 -or $contents[0].FullName -cne $crlFile -or $contents[0].PSIsContainer){Stop-DDNInstall 'DDN_CRL_DIRECTORY'}
+        & $python -I -B (Join-Path $PSScriptRoot 'service_bootstrap.py') --check-crl --tls-directory $tls --path $network.crl_path
+        if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_CRL_INVALID'}
+        $crl=@{url=('http://127.0.0.1:8480'+$network.crl_path);file=$crlFile}
+    }
     if((Read-Host 'Instalar e iniciar SO DDN, cluster/base ficticia e certificados DDN comprovados? Escreva INSTALAR SERVICOS DDN') -cne 'INSTALAR SERVICOS DDN'){exit 0}
-    foreach($path in @((Join-Path $Root 'services'),(Join-Path $data 'secrets'),(Join-Path $data 'wms-tmp'),(Join-Path $data 'logs'))){if(Test-Path -LiteralPath $path){Stop-DDNInstall 'DDN_EXISTING_RESOURCE'}}
+    $logs=Join-Path $data $(if($restore){'scm-logs'}else{'logs'})
+    $secrets=Join-Path $data $(if($restore){'scm-secrets'}else{'secrets'})
+    $temporary=Join-Path $data $(if($restore){'scm-wms-tmp'}else{'wms-tmp'})
+    foreach($path in @((Join-Path $Root 'services'),$secrets,$temporary,$logs)){if(Test-Path -LiteralPath $path){Stop-DDNInstall 'DDN_EXISTING_RESOURCE'}}
     Write-DDNNew $journal ((@{status='installing';id=[Guid]::NewGuid().ToString();created_utc=[DateTime]::UtcNow.ToString('o');names=$names})|ConvertTo-Json)
     $powershell=[IO.Path]::Combine([Environment]::SystemDirectory,'WindowsPowerShell\v1.0\powershell.exe')
     $serviceDir=Join-Path $Root 'services'
@@ -131,7 +219,7 @@ try {
         $account=$xml.CreateElement('serviceaccount')
         foreach($pair in @(@('domain','NT SERVICE'),@('user',$name),@('allowservicelogon','false'))){$e=$xml.CreateElement($pair[0]);$e.InnerText=$pair[1];$account.AppendChild($e)|Out-Null}
         $xml.DocumentElement.AppendChild($account)|Out-Null
-        $logPath=Join-Path $data ('logs\'+$name);New-Item -ItemType Directory -Path $logPath -Force | Out-Null
+        $logPath=Join-Path $logs $name;New-Item -ItemType Directory -Path $logPath -Force | Out-Null
         foreach($key in @('TEMP','TMP','XDG_CONFIG_HOME','XDG_DATA_HOME')){$ev=$xml.CreateElement('env');$ev.SetAttribute('name',$key);$ev.SetAttribute('value',$logPath);$xml.DocumentElement.AppendChild($ev)|Out-Null}
         $e=$xml.CreateElement('logpath');$e.InnerText=$logPath;$xml.DocumentElement.AppendChild($e)|Out-Null
         $log=$xml.CreateElement('log');$log.SetAttribute('mode','roll-by-size');$xml.DocumentElement.AppendChild($log)|Out-Null
@@ -139,9 +227,11 @@ try {
         Write-DDNNew (Join-Path $serviceDir ($name+'.xml')) $xml.OuterXml
         & $exe install *> $null
         if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_SCM_INSTALL_FAILED'}
+        $entry=@{name=$name;binary=$exe;sha256='e139f9c1dec5c87a0f51a01668b6cc819286c26b8d26c21c6a2ac128993496c6';imagePath=('"'+$exe+'"');account=('NT SERVICE\'+$name);sid=$null}
+        $entries+=$entry
         $sid=(New-Object Security.Principal.NTAccount('NT SERVICE',$name)).Translate([Security.Principal.SecurityIdentifier]).Value
         Set-DDNPrivateAcl $logPath $sid 'Modify'
-        $entries+=@{name=$name;binary=$exe;sha256='e139f9c1dec5c87a0f51a01668b6cc819286c26b8d26c21c6a2ac128993496c6';imagePath=('"'+$exe+'"');account=('NT SERVICE\'+$name);sid=$sid}
+        $entry.sid=$sid
     }
     # Grant only code read/execute to the three virtual identities; no code writes.
     foreach($path in @((Get-Item -LiteralPath $Root)) + @(Get-ChildItem -LiteralPath $Root -Recurse -Force)){
@@ -156,7 +246,7 @@ try {
         }
         Set-Acl -LiteralPath $path.FullName -AclObject $acl
     }
-    foreach($shared in @($data,(Join-Path $data 'logs'))){
+    foreach($shared in @($data,$logs)){
         $acl=New-Object Security.AccessControl.DirectorySecurity;$acl.SetAccessRuleProtection($true,$false)
         $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')))
         foreach($sid in @('S-1-5-32-544','S-1-5-18')+@($entries.sid)){
@@ -169,21 +259,33 @@ try {
     foreach($path in @((Get-Item -LiteralPath $pgdata)) + @(Get-ChildItem -LiteralPath $pgdata -Recurse -Force)){Set-DDNPrivateAcl $path.FullName $entries[0].sid 'Modify'}
     Set-DDNPrivateAcl $tls $entries[2].sid 'ReadAndExecute'
     foreach($file in @('server.crt','server.key')){Set-DDNPrivateAcl (Join-Path $tls $file) $entries[2].sid 'Read'}
-    $secrets=Join-Path $data 'secrets'
+    if($crl){
+        Set-DDNPrivateAcl $crlDirectory $entries[2].sid 'ReadAndExecute'
+        Set-DDNPrivateAcl $crlFile $entries[2].sid 'Read'
+    }
     if(Test-Path -LiteralPath $secrets){Stop-DDNInstall 'DDN_EXISTING_SECRET_DIRECTORY'}
     New-Item -ItemType Directory -Path $secrets | Out-Null
     Set-DDNPrivateAcl $secrets $entries[1].sid 'ReadAndExecute'
     $secret=Join-Path $secrets 'runtime.dpapi'
     Save-DDNSecret $secret (Read-Host 'Palavra-passe PostgreSQL ddn_wms_runtime (nao sera mostrada)' -AsSecureString) $entries[1].sid
-    $temporary=Join-Path $data 'wms-tmp';New-Item -ItemType Directory -Path $temporary | Out-Null;Set-DDNPrivateAcl $temporary $entries[1].sid 'Modify'
+    if($restore){
+        $sealedProof=Join-Path $secrets 'restore.dpapi'
+        $proofSecret=ConvertTo-SecureString (Get-Content -Raw -LiteralPath $restorePath) -AsPlainText -Force
+        try{Save-DDNSecret $sealedProof $proofSecret $entries[1].sid}finally{$proofSecret.Dispose()}
+        Set-DDNPrivateAcl $restorePath 'S-1-5-32-544' 'FullControl'
+    }
+    New-Item -ItemType Directory -Path $temporary | Out-Null;Set-DDNPrivateAcl $temporary $entries[1].sid 'Modify'
     $profile=@{database=$settings.database;user=$settings.user;postgres=$settings.postgres;http=$settings.http;https=$settings.https;python=$python;release=$Root;temporary=$temporary;secret=$secret}
     Write-DDNNew (Join-Path $Root 'DDN_WMS_SERVICE.json') ($profile|ConvertTo-Json)
-    $caddyText="{`n admin off`n auto_https off`n servers {`n  protocols h1 h2`n }`n}`nhttps://$($network.hostname):$($settings.https) {`n tls `"$($tls.Replace('\','/'))/server.crt`" `"$($tls.Replace('\','/'))/server.key`"`n reverse_proxy 127.0.0.1:$($settings.http)`n}`n"
+    $caddyText=New-DDNCaddyfile $network.hostname $settings.https $settings.http $tls $network.crl_path
     Write-DDNNew (Join-Path $Root 'DDN_Caddyfile') $caddyText
     foreach($path in @('DDN_WMS_SERVICE.json','DDN_Caddyfile')){Set-DDNPrivateAcl (Join-Path $Root $path) $entries[1].sid 'Read'}
     # Caddy configuration needs only HTTPS identity read, not WMS secret access.
     Set-DDNPrivateAcl (Join-Path $Root 'DDN_Caddyfile') $entries[2].sid 'Read'
     $tracked=@($secret,$winsw,$caddy,$postgres,$pgctl,$control,$approvalPath,(Join-Path $Root 'DDN_Caddyfile'),(Join-Path $Root 'DDN_WMS_SERVICE.json'),(Join-Path $Root 'windows\service_bootstrap.py'),(Join-Path $Root 'iberbag\windows_service.py'),(Join-Path $Root 'iberbag\windows_credentials.py'),(Join-Path $Root 'windows\segredo_servico.ps1'))+@((Get-ChildItem -LiteralPath $serviceDir -File).FullName)
+    $tracked+=@($networkPath,$markerPath)
+    if($restore){$tracked+=@($restorePath,$sealedProof,(Join-Path $Root 'iberbag\windows_restore.py'))}
+    if($crl){$tracked+=@($crlFile,(Join-Path $tls 'issuer.crt'),(Join-Path $tls 'server.crt'))}
     $hashes=@{};foreach($path in $tracked){$hashes[$path]=(Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash}
     # Enable automatic start only after identities, credentials and profiles exist.
     foreach($entry in $entries){
@@ -196,7 +298,9 @@ try {
         $hashes[$xmlFile]=(Get-FileHash -Algorithm SHA256 -LiteralPath $xmlFile).Hash
     }
     $pending=Join-Path $Root 'DDN_SERVICES_PENDING.json'
-    Write-DDNNew $pending ((@{mode='homologacao';ports=$settings;settingsHash=(Get-FileHash -Algorithm SHA256 -LiteralPath $settingsPath).Hash;files=$hashes;httpsUrl=('https://'+$network.hostname+':'+$settings.https);services=$entries})|ConvertTo-Json -Depth 6)
+    $registration=@{mode='homologacao';ports=$settings;settingsHash=(Get-FileHash -Algorithm SHA256 -LiteralPath $settingsPath).Hash;files=$hashes;httpsUrl=('https://'+$network.hostname+':'+$settings.https);services=$entries}
+    if($crl){$registration.crl=$crl}
+    Write-DDNNew $pending ($registration|ConvertTo-Json -Depth 6)
     Set-DDNPrivateAcl $pending $entries[1].sid 'Read'
     foreach($entry in $entries){Start-Service -Name $entry.name -ErrorAction Stop;(Get-Service $entry.name).WaitForStatus('Running',[TimeSpan]::FromSeconds(30))}
     $ready=$false
@@ -210,13 +314,5 @@ try {
     Write-Host 'DDN_INSTALLED_RUNNING_AUTO_LOCAL_HEALTH_OK. Firewall e trust stores nao foram alterados; reboot real por homologar.'
 } catch {
     # Stop/disable only resources created by this invocation, with exact ownership.
-    foreach($entry in @($entries | Sort-Object name -Descending)){
-        try{
-            $service=Get-CimInstance Win32_Service -Filter ("Name='"+$entry.name+"'")
-            if($service -and $service.PathName -ceq $entry.imagePath -and $service.StartName -ceq $entry.account){
-                Invoke-CimMethod -InputObject $service -MethodName Change -Arguments @{StartMode='Manual'}|Out-Null
-                Stop-Service -Name $entry.name -ErrorAction Stop
-            }
-        }catch{Write-Host 'DDN_PARTIAL_SERVICE_REQUIRES_MANUAL_STATE_CHECK'}
-    }
+    Stop-DDNCreatedServices $entries
     Write-Host 'DDN_INSTALL_REFUSED_OR_PARTIAL. Recursos existentes preservados; consultar o procedimento e diario. Nenhum rollback destrutivo.';exit 1}

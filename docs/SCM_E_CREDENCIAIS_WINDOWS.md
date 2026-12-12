@@ -41,7 +41,7 @@ pelo desenvolvimento/CI. Os testes SCM usam exclusivamente runners descartáveis
    ou versão. Esse fornecimento/aprovação continua uma intervenção técnica explícita.
 3. Preparar **novo cluster fictício**, parado, em `ProgramData\DDNWMS-Ensaio\postgres`,
    base `ddn_wms_ensaio_test`, contas owner/runtime separadas e mínimas, esquema
-   `ddn_0022`, conforme `DDN_PROVISIONAMENTO_ASSISTIDO.md`. Sem SQL/importação de produção.
+   `ddn_0025`, conforme `DDN_PROVISIONAMENTO_ASSISTIDO.md`. Sem SQL/importação de produção.
    `DDN_CLUSTER.json` protegido contém `mode: homologacao`, `database`, `port` e o
    `system_identifier` real obtido por `pg_controldata`. O instalador compara esse ID
    offline e recusa postmaster.pid, reparse points ou outra versão. Não inicializa,
@@ -75,6 +75,11 @@ DDN_HTTPS.json:
 Não executar os placeholders; o instalador recusa dados incompletos. A preparação técnica
 é necessária enquanto o fornecedor PostgreSQL e a emissão DNS/certificados não puderem
 ser automatizados com proveniência suficiente.
+
+Para transitar o restauro sintético do Clevo de processos manuais para SCM, seguir
+**Transição no Clevo do processo manual para SCM** no roteiro curto. Esse percurso
+usa aprovação de um backup cifrado com inventário reconciliado e admite CRL HTTP
+local no mesmo serviço Caddy. O percurso padrão mantém a base e o HTTPS originais.
 
 ## Operação automática após pré-requisitos
 

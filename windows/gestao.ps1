@@ -17,6 +17,40 @@ function Assert-Protected([string]$Path) {
         if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $write) -and $sid -notin @('S-1-5-18','S-1-5-32-544')) { throw 'Writable by another identity' }
     }
 }
+function Invoke-DDNHttps([Uri]$Uri,[bool]$CheckRevocation) {
+    $old=[Net.ServicePointManager]::CheckCertificateRevocationList
+    try {
+        if($CheckRevocation){[Net.ServicePointManager]::CheckCertificateRevocationList=$true}
+        Invoke-RestMethod -Uri ($Uri.GetLeftPart([UriPartial]::Authority)+'/health') -TimeoutSec 10
+    } finally { [Net.ServicePointManager]::CheckCertificateRevocationList=$old }
+}
+function Assert-DDNLocalCrl($Config,[string]$Deployment) {
+    $uri=[Uri]$Config.crl.url
+    if($uri.AbsoluteUri -cnotmatch '^http://127\.0\.0\.1:8480/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.crl$'){
+        throw 'Invalid local CRL URL'
+    }
+    $listeners=@(Get-NetTCPConnection -LocalPort 8480 -State Listen)
+    $https=@(Get-NetTCPConnection -LocalPort $Config.ports.https -State Listen)
+    if($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or
+       -not $https.Count -or @($https | Where-Object OwningProcess -ne $listeners[0].OwningProcess).Count){
+        throw 'CRL and HTTPS listener identity differs'
+    }
+    $process=Get-CimInstance Win32_Process -Filter ('ProcessId='+$listeners[0].OwningProcess)
+    if($process.ExecutablePath -ine (Join-Path $Deployment 'components\caddy.exe')){
+        throw 'CRL and HTTPS listener identity differs'
+    }
+    Assert-Protected $Config.crl.file
+    $download=Invoke-WebRequest -UseBasicParsing -Uri $uri -TimeoutSec 10 -MaximumRedirection 0
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {
+        $served=[BitConverter]::ToString($sha.ComputeHash($download.RawContentStream.ToArray())).Replace('-','')
+        if($download.Headers['Content-Type'] -ne 'application/pkix-crl' -or
+           $served -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $Config.crl.file).Hash){
+            throw 'Unexpected CRL payload'
+        }
+    } finally { $sha.Dispose() }
+}
+
 try {
     Assert-Protected (Split-Path $Configuration)
     Assert-Protected $Configuration
@@ -56,7 +90,8 @@ try {
                 if($uri.Scheme -ne 'https' -or $uri.UserInfo -or $uri.Port -ne $config.ports.https){throw 'Wrong endpoint'}
                 $addresses=@('127.0.0.1','::1')+@((Get-NetIPAddress -ErrorAction Stop).IPAddress)
                 foreach($ip in [Net.Dns]::GetHostAddresses($uri.Host)){if($ip.ToString() -notin $addresses){throw 'DNS differs'}}
-                $remote=Invoke-RestMethod -Uri ($uri.GetLeftPart([UriPartial]::Authority)+'/health') -TimeoutSec 10
+                if($config.crl){Assert-DDNLocalCrl $config $deployment}
+                $remote=Invoke-DDNHttps $uri ([bool]$config.crl)
                 if($local.status -ne 'ok' -or $remote.status -ne 'ok' -or $local.application -cne 'DDN WMS' -or $remote.application -cne 'DDN WMS'){throw 'Unhealthy'}
                 Write-Host 'DDN_READY_LOCAL_HTTPS_VALIDATED (ensaio remoto e reboot ainda exigem prova)'
             } catch {Write-Host 'DDN_NOT_READY: verificar servicos, bind local, DNS, TLS e base.'}
@@ -79,9 +114,9 @@ try {
     }
     if ($Action -in @('Firewall','Shortcuts')) {
         $url=[Uri]$config.httpsUrl
-        if ($url.Scheme -ne 'https' -or $url.Port -in @(443,5432,8000,55432,8765,8443) -or $url.Port -lt 1024 -or $url.UserInfo) { throw 'Unsafe URL' }
+        if ($url.Scheme -ne 'https' -or $url.Port -in @(443,5432,8000,55432,8765,8443,8480) -or $url.Port -lt 1024 -or $url.UserInfo) { throw 'Unsafe URL' }
         # TLS verification stays enabled. No cookie, credential or certificate override.
-        $health=Invoke-RestMethod -Uri ($url.GetLeftPart([UriPartial]::Authority)+'/health') -TimeoutSec 10
+        $health=Invoke-DDNHttps $url ([bool]$config.crl)
         if ($health.status -ne 'ok' -or $health.application -cne 'DDN WMS') { throw 'Unhealthy endpoint' }
         if ($Action -eq 'Firewall') {
             if (Get-NetFirewallRule -Name 'DDNWMS-Test-HTTPS' -ErrorAction SilentlyContinue) { throw 'Existing firewall rule preserved' }

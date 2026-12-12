@@ -56,6 +56,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Offline dependency installation failed' }
           & $runtime -I -m pip check
           if ($LASTEXITCODE -ne 0) { throw 'Dependency check failed' }
+      - name: Validate the packaged Caddy CRL listener on loopback
+        shell: pwsh
+        run: |
+          & ./tests/windows/check_caddy_crl.ps1 -Deployment "$env:RUNNER_TEMP\DDN ensaio á" -Work "$env:RUNNER_TEMP\DDN CRL fixture"
       - name: Archive rehearsal package and provenance
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

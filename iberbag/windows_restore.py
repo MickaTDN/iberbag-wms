@@ -121,6 +121,18 @@ def approve(connection, database, system_identifier, archive_sha256, expected):
     return proof
 
 
+def check_proof_file():
+    try:
+        if os.name != 'nt' or len(sys.argv) != 3:
+            raise ValueError('Windows provisioning required')
+        proof = json.loads(Path(sys.argv[2]).read_text(encoding='utf-8-sig'))
+        validate_proof(proof, proof['database'], proof['port'])
+        return 0
+    except Exception:
+        print('DDN_RESTORE_PROOF_REFUSED', file=sys.stderr)
+        return 1
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--approve-restore', action='store_true', required=True)

@@ -68,6 +68,8 @@ try {
     if(Test-Path -LiteralPath $restorePath){
         if($approvalOnly){Stop-DDNInstall 'DDN_RESTORE_PROOF_EXISTS'}
         Assert-Protected $restorePath
+        & $python -I -B (Join-Path $PSScriptRoot 'service_bootstrap.py') --check-restore-proof $restorePath
+        if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_RESTORE_PROOF'}
         $restore=Read-DDNJson $restorePath
         if($restore.mode -cne 'homologacao' -or $restore.database -cnotmatch '^ddn_wms_restore_pr[0-9]{1,20}_test$' -or $restore.port -ne $settings.postgres){Stop-DDNInstall 'DDN_RESTORE_PROOF'}
         $settings.database=$restore.database

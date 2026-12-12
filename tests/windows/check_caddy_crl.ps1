@@ -2,8 +2,8 @@ param([Parameter(Mandatory=$true)][string]$Deployment,
       [Parameter(Mandatory=$true)][string]$Work)
 $ErrorActionPreference='Stop'
 $tokens=$null;$errors=$null
-$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $Deployment 'windowsprovisionar_servicos.ps1'),[ref]$tokens,[ref]$errors)
-if($errors.Count){throw 'Provisioner syntax failed'}
+$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $Deployment 'windows/provisionar_servicos.ps1'),[ref]$tokens,[ref]$errors)
+if($errors.Count){throw ('Provisioner parse failed: '+$errors[0].ErrorId)}
 $render=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-DDNCaddyfile'},$true)
 Invoke-Expression $render.Extent.Text
 $tls=Join-Path $Work 'tls'
@@ -11,7 +11,7 @@ $public=Join-Path $tls 'public-crl'
 New-Item -ItemType Directory -Path $public -Force|Out-Null
 [IO.File]::WriteAllText((Join-Path $public 'ddn.crl'),'FICTITIOUS CRL TRANSPORT TEST')
 [IO.File]::WriteAllText((Join-Path $tls 'server.key'),'FICTITIOUS PRIVATE SENTINEL')
-$caddy=Join-Path $Deployment 'componentscaddy.exe'
+$caddy=Join-Path $Deployment 'components/caddy.exe'
 $file=Join-Path $Work 'Caddyfile'
 [IO.File]::WriteAllText($file,(New-DDNCaddyfile 'ddn.invalid' 8447 8100 $tls ''))
 $normal=& $caddy adapt --config $file --adapter caddyfile

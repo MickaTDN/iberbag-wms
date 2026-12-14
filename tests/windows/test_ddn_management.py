@@ -39,22 +39,36 @@ def load_ps_functions(script, *names):
 ])
 def test_manual_restore_acl_is_limited_to_approval(tmp_path, case):
     manual = 'S-1-5-21-120-340-560-1001'
-    for args in [
-        ('/inheritance:r',),
-        ('/grant:r', '*S-1-5-32-544:(F)', '*S-1-5-18:(F)'),
-        ('/setowner', '*S-1-5-32-544'),
-        ('/grant', '*'+manual+{
-            'manual_full': ':(F)', 'shared_inheritance': ':(OI)(CI)(M)',
-        }.get(case, ':(M)')),
-    ]:
-        subprocess.run(['icacls', str(tmp_path), *args], capture_output=True, check=True)
-    if case == 'other_writer':
-        subprocess.run(['icacls',str(tmp_path),'/grant','*S-1-1-0:(M)'],capture_output=True,check=True)
-    if case == 'inherited_root':
-        subprocess.run(['icacls',str(tmp_path),'/inheritance:e'],capture_output=True,check=True)
+    cluster = tmp_path/'DDNWMS-Ensaio'
+    cluster.mkdir()
     code = load_ps_functions('provisionar_servicos.ps1', 'Stop-DDNInstall', 'Assert-DDNManualPostgresSid', 'Assert-DDNManualAcl')
     code += load_ps_functions('gestao.ps1', 'Assert-Protected')
-    code += '$path='+quote(tmp_path)+';$sid='+quote('S-1-5-18' if case == 'system_sid' else manual)+';'
+    code += '$path='+quote(cluster)+';$manual='+quote(manual)+';$case='+quote(case)+';'
+    code += r'''
+$admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+$system=[Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+$acl=[Security.AccessControl.DirectorySecurity]::new()
+$acl.SetOwner($admin)
+$acl.SetAccessRuleProtection(($case -ne 'inherited_root'),$false)
+foreach($trusted in @($admin,$system)){
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($trusted,'FullControl','Allow'))
+}
+$rights='Modify';$inherit='None'
+if($case -eq 'manual_full'){$rights='FullControl'}
+if($case -eq 'shared_inheritance'){$inherit='ContainerInherit,ObjectInherit'}
+$manualIdentity=[Security.Principal.SecurityIdentifier]::new($manual)
+$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($manualIdentity,$rights,$inherit,'None','Allow'))
+if($case -eq 'other_writer'){
+    $everyone=[Security.Principal.SecurityIdentifier]::new('S-1-1-0')
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($everyone,'Modify','Allow'))
+}
+try { Set-Acl -LiteralPath $path -AclObject $acl } catch {
+    Write-Output 'DDN_DIAGNOSTIC:ACL fixture failed'
+    throw
+}
+$sid=$manual
+if($case -eq 'system_sid'){$sid=$system.Value}
+'''
     if case == 'manual_owner':
         # A foreign owner can rewrite a DACL even with a narrow allow ACE.
         code += '$fixtureAcl=Get-Acl $path;$fixtureAcl.SetOwner([Security.Principal.SecurityIdentifier]::new($sid));function Get-Acl($LiteralPath){$fixtureAcl};'

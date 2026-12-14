@@ -630,6 +630,9 @@ REQUIRED_WINDOWS.update({
     'test_windows_restore.test_restore_requires_authenticated_manifest_and_matching_report',
     'test_windows_service_profile.test_restore_profile_requires_sealed_proof_and_uses_exact_database',
     'test_ddn_management.test_partial_cleanup_refuses_foreign_identity_and_stops_in_dependency_order',
+    'test_ddn_management.test_manual_restore_acl_is_limited_to_approval',
+    'test_ddn_management.test_manual_restore_requires_exact_postmaster_identity',
+    'test_ddn_management.test_restored_scm_requires_clean_shutdown_and_definitive_acl',
 })
 
 if __name__=='__main__':main()

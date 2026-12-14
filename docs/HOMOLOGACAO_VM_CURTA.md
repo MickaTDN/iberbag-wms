@@ -249,20 +249,32 @@ sintéticos e com os meios de recuperação e a janela de paragem aprovados.
    o inventário atual da base com o manifesto autenticado. Se houve movimentos
    após o restauro, fazer novo backup cifrado da base de ensaio e ensaiar o
    restauro numa **base de verificação separada** antes de usar esse backup.
-   Guardar a evidência à parte na ACL privada do responsável. Ainda com só o
-   PostgreSQL manual a correr, num Windows PowerShell elevado pela via normal,
-   executar:
+   Guardar a evidência à parte na ACL privada do responsável. Na sessão da
+   conta Windows conhecida que iniciou o PostgreSQL, obter o seu SID com
+   `whoami /user`. Conferir esse SID com o proprietário do PID registado em
+   `postgres\postmaster.pid`; o provisionador repete essa verificação via CIM
+   e confirma o binário, a porta e o cluster. Em `DDNWMS-Ensaio` e
+   `postgres`, manter herança desativada e proprietário Administradores ou
+   SYSTEM. A entrada temporária de escrita é só para aquele SID, até
+   `Modify`. Em `DDNWMS-Ensaio` essa entrada aplica-se apenas à própria
+   pasta. Em `postgres` pode aplicar-se aos ficheiros e subpastas, com
+   exceção de `DDN_CLUSTER.json`, que mantém a ACL administrativa protegida.
+   Nenhuma outra identidade pode escrever no cluster. Preservar a ACL do
+   PostgreSQL enquanto estiver em execução. Ainda com só o PostgreSQL manual
+   a correr, num Windows PowerShell elevado pela via normal, executar:
 
    ```powershell
    & 'C:\Program Files\DDN WMS Ensaio\windows\provisionar_servicos.ps1' `
      -ApproveRestoredDatabase ddn_wms_restore_pr43_test `
-     -BackupDirectory 'C:\CAMINHO-PRIVADO-DO-BACKUP-VERIFICADO'
+     -BackupDirectory 'C:\CAMINHO-PRIVADO-DO-BACKUP-VERIFICADO' `
+     -ManualPostgresSid '<SID obtido na sessão do PostgreSQL manual>'
    ```
 
    Substituir o caminho pelo da evidência. Aceitar o manifesto do pacote obtido
    pelo canal independente e responder aos pedidos de proveniência, cifra e
-   credencial owner. A operação é de leitura na base e cria
-   `DDN_RESTORE_APPROVED.json` protegido, com identidade do cluster, base e OID.
+   credencial owner. A operação é de leitura na base, preserva as ACL de dados
+   e cria `DDN_RESTORE_APPROVED.json` protegido só após reconciliação e nova
+   validação do processo manual. A prova vincula o cluster, a base e o OID.
    O instalador sela esta prova por DPAPI para o SID WMS e revalida o destino
    efetivo e os privilégios em cada arranque. Se a aprovação falhar, preservar
    a evidência e rever estado e origem antes de repetir.
@@ -275,10 +287,58 @@ sintéticos e com os meios de recuperação e a janela de paragem aprovados.
    `http://127.0.0.1:8480` já inscrito no certificado (por exemplo,
    `/pki/ddn.crl`). Manter a confiança e a política TLS normais. Este CDP é local
    ao Clevo e não fornece validação de revogação a clientes remotos.
-7. Parar o PostgreSQL manual pelo `pg_ctl` DDN no cluster exato. Confirmar saída
-   limpa e portas 55433, 8100, 8447 e 8480 livres. Parar também o servidor HTTP
-   manual da CRL, se separado, pelo seu processo DDN identificado. Executar
-   `GESTAO_DDN.bat → 7` com UAC visível. Confirmar o destino de ensaio e introduzir
+7. Parar o servidor HTTP manual da CRL, se separado, pelo seu processo DDN
+   identificado. Parar o PostgreSQL pelo `pg_ctl` DDN no cluster exato,
+   usando a conta Windows manual. Com as ACL ainda intactas, confirmar
+   encerramento limpo:
+
+   ```powershell
+   $root = 'C:\Program Files\DDN WMS Ensaio'
+   $data = 'C:\ProgramData\DDNWMS-Ensaio'
+   $pgdata = Join-Path $data 'postgres'
+   $bin = Join-Path $root 'components\postgres\bin'
+   & (Join-Path $bin 'pg_ctl.exe') stop -D $pgdata -m fast -w
+   if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath (Join-Path $pgdata 'postmaster.pid'))) {
+       throw 'PostgreSQL DDN ainda não confirmado como parado.'
+   }
+   $env:LC_MESSAGES = 'C'
+   $env:LANG = 'C'
+   $control = & (Join-Path $bin 'pg_controldata.exe') -D $pgdata
+   if ($LASTEXITCODE -ne 0 -or -not ($control -match '^Database cluster state:\s*shut down\s*$')) {
+       throw 'Encerramento limpo por confirmar.'
+   }
+   ```
+
+   Só depois, num Windows PowerShell elevado, repetir as definições de
+   `$root`, `$data` e `$pgdata` acima. Confirmar o identificador do cluster
+   no `pg_controldata` face ao marcador e à prova e executar o bloco abaixo.
+   As ACL administrativas definitivas abrangem as duas pastas e o conteúdo
+   do cluster. O bloco não percorre TLS nem qualquer pasta da GVA.
+
+   ```powershell
+   $ErrorActionPreference = 'Stop'
+   $listeners = Get-NetTCPConnection -State Listen
+   if ((Test-Path -LiteralPath (Join-Path $pgdata 'postmaster.pid')) -or
+       ($listeners | Where-Object LocalPort -in @(55433, 8100, 8447, 8480))) {
+       throw 'Um processo DDN ainda pode estar ativo. Confirmar identidades antes de continuar.'
+   }
+   $paths = @(Get-Item -LiteralPath $data, $pgdata -Force)
+   if ($paths | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) {
+       throw 'Caminho DDN inesperado.'
+   }
+   $paths += @(Get-ChildItem -LiteralPath $pgdata -Recurse -Force)
+   if ($paths | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) {
+       throw 'Reparse point no cluster DDN.'
+   }
+   . (Join-Path $root 'windows\segredo_servico.ps1')
+   foreach ($path in $paths) {
+       Set-DDNPrivateAcl $path.FullName 'S-1-5-32-544' 'FullControl'
+   }
+   ```
+
+   Executar `GESTAO_DDN.bat → 7` com UAC visível. O provisionador volta a
+   verificar as ACL, a ausência de PID e listener e o encerramento limpo
+   do mesmo cluster antes de criar serviços. Confirmar o destino de ensaio e introduzir
    só a senha runtime existente quando pedida. O instalador reutiliza os dados
    e credenciais PostgreSQL, cria três serviços DDN e separa os logs/temporários
    SCM dos manuais. Não executar `initdb`, recriar roles ou eliminar ficheiros

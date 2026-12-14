@@ -1,6 +1,6 @@
 # Run only by the protected launcher after visible UAC. No production mode.
 param([string]$Root=(Join-Path $env:ProgramFiles 'DDN WMS Ensaio'),
-      [string]$ApproveRestoredDatabase,[string]$BackupDirectory)
+      [string]$ApproveRestoredDatabase,[string]$BackupDirectory,[string]$ManualPostgresSid)
 $ErrorActionPreference='Stop'
 $env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')
 $entries=@()
@@ -9,6 +9,78 @@ function Read-DDNJson([string]$Path){Get-Content -Raw -LiteralPath $Path | Conve
 function Write-DDNNew([string]$Path,[string]$Text){
     $stream=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try{$bytes=[Text.Encoding]::UTF8.GetBytes($Text);$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+}
+function Assert-DDNManualPostgresSid([string]$Sid) {
+    if($Sid -cnotmatch '^S-1-5-21-(?:[0-9]+-){3}[1-9][0-9]*$' -or
+       [Security.Principal.SecurityIdentifier]::new($Sid).Value -cne $Sid){
+        Stop-DDNInstall 'DDN_MANUAL_SID'
+    }
+}
+function Assert-DDNManualAcl([string]$Path,[string]$Sid,[bool]$ClusterChild=$false,[bool]$SharedRoot=$false) {
+    $item=Get-Item -LiteralPath $Path -Force
+    if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){Stop-DDNInstall 'DDN_CLUSTER_REPARSE'}
+    $acl=Get-Acl -LiteralPath $Path
+    $trusted=@('S-1-5-18','S-1-5-32-544')
+    $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if(($owner -notin $trusted -and -not ($ClusterChild -and $owner -eq $Sid)) -or
+       (-not $ClusterChild -and (-not $item.PSIsContainer -or -not $acl.AreAccessRulesProtected))){
+        Stop-DDNInstall 'DDN_MANUAL_ACL_OWNER'
+    }
+    $rights=[Security.AccessControl.FileSystemRights]
+    $allowed=$rights::Modify -bor $rights::Synchronize
+    $write=$rights::Write -bor $rights::Delete -bor $rights::DeleteSubdirectoriesAndFiles -bor $rights::ChangePermissions -bor $rights::TakeOwnership
+    foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+        $id=$rule.IdentityReference.Value
+        if($rule.AccessControlType -ne 'Allow' -or $id -in $trusted){continue}
+        if($id -eq $Sid){
+            # The shared root must not propagate manual writes to TLS or other siblings.
+            if(($rule.FileSystemRights -band (-bnot $allowed)) -or
+               ($SharedRoot -and ($rule.FileSystemRights -band $write) -and $rule.InheritanceFlags -ne 'None')){
+                Stop-DDNInstall 'DDN_MANUAL_ACL_RIGHTS'
+            }
+        }elseif($rule.FileSystemRights -band $write){
+            Stop-DDNInstall 'DDN_MANUAL_ACL_RIGHTS'
+        }
+    }
+}
+function Get-DDNManualPostmaster([string]$DataDirectory,[int]$Port,[string]$Sid,[string]$BinaryHash) {
+    $pidPath=Join-Path $DataDirectory 'postmaster.pid'
+    Assert-DDNManualAcl $pidPath $Sid -ClusterChild $true
+    $pidFile=@(Get-Content -LiteralPath $pidPath)
+    if($pidFile.Count -lt 4 -or $pidFile[0] -notmatch '^[1-9][0-9]{0,9}$' -or
+       [IO.Path]::GetFullPath($pidFile[1]) -ine $DataDirectory -or $pidFile[3] -cne [string]$Port){
+        Stop-DDNInstall 'DDN_MANUAL_CLUSTER_IDENTITY'
+    }
+    $processId=[uint32]$pidFile[0]
+    $listeners=@(Get-NetTCPConnection -LocalPort $Port -State Listen)
+    if($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or $listeners[0].OwningProcess -ne $processId){
+        Stop-DDNInstall 'DDN_MANUAL_CLUSTER_IDENTITY'
+    }
+    $process=Get-CimInstance Win32_Process -Filter ('ProcessId='+$processId)
+    if(-not $process.ExecutablePath -or -not $process.CreationDate -or
+       (Get-FileHash -Algorithm SHA256 -LiteralPath $process.ExecutablePath).Hash -ne $BinaryHash){
+        Stop-DDNInstall 'DDN_MANUAL_BINARY'
+    }
+    $owner=Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid
+    if(-not $owner -or $null -eq $owner.ReturnValue -or $owner.ReturnValue -ne 0 -or $owner.Sid -cne $Sid){
+        Stop-DDNInstall 'DDN_MANUAL_PROCESS_OWNER'
+    }
+    return ($processId.ToString()+':'+$process.CreationDate.ToUniversalTime().Ticks)
+}
+function Assert-DDNRestoredClusterStopped([string]$DataDirectory,[int]$Port,[string]$SystemIdentifier,[string]$Control) {
+    Assert-Protected (Split-Path -Parent $DataDirectory)
+    Assert-Protected $DataDirectory
+    if((Test-Path -LiteralPath (Join-Path $DataDirectory 'postmaster.pid')) -or
+       (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)){
+        Stop-DDNInstall 'DDN_CLUSTER_MUST_BE_STOPPED'
+    }
+    foreach($item in Get-ChildItem -LiteralPath $DataDirectory -Recurse -Force){Assert-Protected $item.FullName}
+    $report=& $Control -D $DataDirectory 2>&1
+    $report=$report -join "`n"
+    if($LASTEXITCODE -ne 0 -or $report -notmatch '(?m)^Database cluster state:\s*shut down\s*$' -or
+       $report -notmatch ('(?m)^Database system identifier:\s*'+[regex]::Escape($SystemIdentifier)+'\s*$')){
+        Stop-DDNInstall 'DDN_CLUSTER_CLEAN_SHUTDOWN_REQUIRED'
+    }
 }
 function New-DDNCaddyfile([string]$Hostname,[int]$HttpsPort,[int]$HttpPort,[string]$TlsDirectory,[string]$CrlPath) {
     $caddyText="{`n admin off`n auto_https off`n servers {`n  protocols h1 h2`n }`n}`nhttps://$($Hostname):$($HttpsPort) {`n tls `"$($TlsDirectory.Replace('\','/'))/server.crt`" `"$($TlsDirectory.Replace('\','/'))/server.key`"`n reverse_proxy 127.0.0.1:$($HttpPort)`n}`n"
@@ -62,7 +134,9 @@ try {
     $settings=Read-DDNJson $settingsPath
     if($settings.database -cne 'ddn_wms_ensaio_test' -or $settings.user -cne 'ddn_wms_runtime'){Stop-DDNInstall 'DDN_TEST_ONLY'}
     $approvalOnly=-not [string]::IsNullOrEmpty($ApproveRestoredDatabase)
-    if($approvalOnly -ne (-not [string]::IsNullOrEmpty($BackupDirectory))){Stop-DDNInstall 'DDN_RESTORE_ARGUMENTS'}
+    if($approvalOnly -ne (-not [string]::IsNullOrEmpty($BackupDirectory)) -or
+       $approvalOnly -ne (-not [string]::IsNullOrEmpty($ManualPostgresSid))){Stop-DDNInstall 'DDN_RESTORE_ARGUMENTS'}
+    if($approvalOnly){Assert-DDNManualPostgresSid $ManualPostgresSid}
     $restorePath=Join-Path $Root 'DDN_RESTORE_APPROVED.json'
     $restore=$null
     if(Test-Path -LiteralPath $restorePath){
@@ -130,17 +204,27 @@ try {
     & $python -I -B (Join-Path $PSScriptRoot 'postgres_preflight.py') --root $Root --check-only
     if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_PG_PREREQUISITE'}
     $data=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'DDNWMS-Ensaio'
-    Assert-Protected $data
     $pgdata=Join-Path $data 'postgres'
-    Assert-Protected $pgdata
-    Assert-Protected $pgdata
+    if($approvalOnly){
+        Assert-DDNManualAcl $data $ManualPostgresSid -SharedRoot $true
+        Assert-DDNManualAcl $pgdata $ManualPostgresSid
+    }else{
+        Assert-Protected $data
+        Assert-Protected $pgdata
+    }
     $pidPath=Join-Path $pgdata 'postmaster.pid'
     if(-not $approvalOnly -and (Test-Path -LiteralPath $pidPath)){Stop-DDNInstall 'DDN_CLUSTER_MUST_BE_STOPPED'}
     $markerPath=Join-Path $pgdata 'DDN_CLUSTER.json';Assert-Protected $markerPath
     $marker=Read-DDNJson $markerPath
     if($marker.mode -ne 'homologacao' -or $marker.database -cne $settings.database -or $marker.port -ne $settings.postgres -or $marker.system_identifier -notmatch '^[0-9]+$'){Stop-DDNInstall 'DDN_CLUSTER_PROOF'}
-    if((Get-Content -Raw -LiteralPath (Join-Path $pgdata 'PG_VERSION')).Trim() -ne '17'){Stop-DDNInstall 'DDN_CLUSTER_VERSION'}
     if(Get-ChildItem -LiteralPath $pgdata -Recurse -Force | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){Stop-DDNInstall 'DDN_CLUSTER_REPARSE'}
+    if($approvalOnly){
+        foreach($item in Get-ChildItem -LiteralPath $pgdata -Recurse -Force){
+            Assert-DDNManualAcl $item.FullName $ManualPostgresSid -ClusterChild $true
+        }
+        $markerHash=(Get-FileHash -Algorithm SHA256 -LiteralPath $markerPath).Hash
+    }
+    if((Get-Content -Raw -LiteralPath (Join-Path $pgdata 'PG_VERSION')).Trim() -ne '17'){Stop-DDNInstall 'DDN_CLUSTER_VERSION'}
     # Offline proof prevents adoption of a different cluster at the same path.
     $control=Join-Path $Root 'components\postgres\bin\pg_controldata.exe'
     if(-not $approval.files.PSObject.Properties['components/postgres/bin/pg_controldata.exe']){Stop-DDNInstall 'DDN_PG_HASH_MISSING'}
@@ -150,20 +234,25 @@ try {
     if($LASTEXITCODE -ne 0 -or ($controlText -join "`n") -notmatch ('(?m)^Database system identifier:\s*'+[regex]::Escape($marker.system_identifier)+'\s*$')){Stop-DDNInstall 'DDN_CLUSTER_ID'}
     if($restore -and $restore.system_identifier -cne $marker.system_identifier){Stop-DDNInstall 'DDN_RESTORE_CLUSTER'}
     if($approvalOnly){
-        # The manual listener must be this very cluster and run the approved binary.
-        $pidFile=Get-Content -LiteralPath $pidPath
-        $listeners=@(Get-NetTCPConnection -LocalPort $settings.postgres -State Listen)
-        if($pidFile.Count -lt 4 -or $pidFile[0] -notmatch '^[1-9][0-9]*$' -or
-           [IO.Path]::GetFullPath($pidFile[1]) -ine $pgdata -or $pidFile[3] -ne [string]$settings.postgres -or
-           -not $listeners.Count -or @($listeners | Where-Object { $_.LocalAddress -ne '127.0.0.1' -or $_.OwningProcess -ne [int]$pidFile[0] }).Count){Stop-DDNInstall 'DDN_MANUAL_CLUSTER_IDENTITY'}
-        $process=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$pidFile[0])
-        if(-not $process.ExecutablePath -or
-           (Get-FileHash -Algorithm SHA256 -LiteralPath $process.ExecutablePath).Hash -ne
-           (Get-FileHash -Algorithm SHA256 -LiteralPath $postgres).Hash){Stop-DDNInstall 'DDN_MANUAL_BINARY'}
-        & $python -I -B (Join-Path $PSScriptRoot 'service_bootstrap.py') --approve-restore --database $settings.database --system-identifier $marker.system_identifier --backup-directory $BackupDirectory --output $restorePath
-        if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_RESTORE_NOT_RECONCILED'}
-        Set-DDNPrivateAcl $restorePath 'S-1-5-32-544' 'FullControl'
-        Assert-Protected $restorePath
+        $binaryHash=$approval.files.PSObject.Properties['components/postgres/bin/postgres.exe'].Value
+        $manualIdentity=Get-DDNManualPostmaster $pgdata $settings.postgres $ManualPostgresSid $binaryHash
+        $pendingProof=Join-Path $Root ('DDN_RESTORE_'+[Guid]::NewGuid().ToString('N')+'.pending')
+        try {
+            & $python -I -B (Join-Path $PSScriptRoot 'service_bootstrap.py') --approve-restore --database $settings.database --system-identifier $marker.system_identifier --backup-directory $BackupDirectory --output $pendingProof
+            if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_RESTORE_NOT_RECONCILED'}
+            Assert-DDNManualAcl $data $ManualPostgresSid -SharedRoot $true
+            Assert-DDNManualAcl $pgdata $ManualPostgresSid
+            Assert-Protected $markerPath
+            if((Get-FileHash -Algorithm SHA256 -LiteralPath $markerPath).Hash -ne $markerHash -or
+               (Get-DDNManualPostmaster $pgdata $settings.postgres $ManualPostgresSid $binaryHash) -cne $manualIdentity){
+                Stop-DDNInstall 'DDN_MANUAL_IDENTITY_CHANGED'
+            }
+            Set-DDNPrivateAcl $pendingProof 'S-1-5-32-544' 'FullControl'
+            Assert-Protected $pendingProof
+            [IO.File]::Move($pendingProof,$restorePath)
+        }finally{
+            if(Test-Path -LiteralPath $pendingProof){Remove-Item -LiteralPath $pendingProof}
+        }
         Write-Host 'DDN_RESTORE_APPROVED. Parar o PostgreSQL manual antes de instalar os servicos.'
         exit 0
     }
@@ -202,6 +291,7 @@ try {
     $secrets=Join-Path $data $(if($restore){'scm-secrets'}else{'secrets'})
     $temporary=Join-Path $data $(if($restore){'scm-wms-tmp'}else{'wms-tmp'})
     foreach($path in @((Join-Path $Root 'services'),$secrets,$temporary,$logs)){if(Test-Path -LiteralPath $path){Stop-DDNInstall 'DDN_EXISTING_RESOURCE'}}
+    if($restore){Assert-DDNRestoredClusterStopped $pgdata $settings.postgres $marker.system_identifier $control}
     Write-DDNNew $journal ((@{status='installing';id=[Guid]::NewGuid().ToString();created_utc=[DateTime]::UtcNow.ToString('o');names=$names})|ConvertTo-Json)
     $powershell=[IO.Path]::Combine([Environment]::SystemDirectory,'WindowsPowerShell\v1.0\powershell.exe')
     $serviceDir=Join-Path $Root 'services'

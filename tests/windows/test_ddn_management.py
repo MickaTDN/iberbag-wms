@@ -20,6 +20,155 @@ def run_ps(code):
 def quote(path):return "'"+str(path).replace("'","''")+"'"
 
 
+def load_ps_functions(script, *names):
+    return (
+        '$ErrorActionPreference="Stop";$t=$null;$e=$null;'
+        '$ast=[Management.Automation.Language.Parser]::ParseFile('
+        +quote(ROOT/'windows'/script)+',[ref]$t,[ref]$e);if($e.Count){throw "Parse error"};'
+        +''.join(
+            '$f=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]'
+            ' -and $n.Name -eq '+quote(name)+'},$true);Invoke-Expression $f.Extent.Text;'
+            for name in names
+        )
+    )
+
+
+@pytest.mark.parametrize('case', [
+    'approved', 'other_writer', 'manual_full', 'shared_inheritance', 'inherited_root',
+    'manual_owner', 'system_sid',
+])
+def test_manual_restore_acl_is_limited_to_approval(tmp_path, case):
+    manual = 'S-1-5-21-120-340-560-1001'
+    for args in [
+        ('/inheritance:r',),
+        ('/grant:r', '*S-1-5-32-544:(F)', '*S-1-5-18:(F)'),
+        ('/setowner', '*S-1-5-32-544'),
+        ('/grant', '*'+manual+{
+            'manual_full': ':(F)', 'shared_inheritance': ':(OI)(CI)(M)',
+        }.get(case, ':(M)')),
+    ]:
+        subprocess.run(['icacls', str(tmp_path), *args], capture_output=True, check=True)
+    if case == 'other_writer':
+        subprocess.run(['icacls',str(tmp_path),'/grant','*S-1-1-0:(M)'],capture_output=True,check=True)
+    if case == 'inherited_root':
+        subprocess.run(['icacls',str(tmp_path),'/inheritance:e'],capture_output=True,check=True)
+    code = load_ps_functions('provisionar_servicos.ps1', 'Stop-DDNInstall', 'Assert-DDNManualPostgresSid', 'Assert-DDNManualAcl')
+    code += load_ps_functions('gestao.ps1', 'Assert-Protected')
+    code += '$path='+quote(tmp_path)+';$sid='+quote('S-1-5-18' if case == 'system_sid' else manual)+';'
+    if case == 'manual_owner':
+        # A foreign owner can rewrite a DACL even with a narrow allow ACE.
+        code += '$fixtureAcl=Get-Acl $path;$fixtureAcl.SetOwner([Security.Principal.SecurityIdentifier]::new($sid));function Get-Acl($LiteralPath){$fixtureAcl};'
+    code += '''
+try { Assert-Protected $path; $strict=$true } catch { $strict=$false }
+if($strict){exit 2}
+try {
+    Assert-DDNManualPostgresSid $sid
+    Assert-DDNManualAcl $path $sid -SharedRoot $true
+    exit 0
+} catch { Write-Output $_.Exception.Message; exit 1 }
+'''
+    result = run_ps(code)
+    expected = {
+        'other_writer': 'DDN_MANUAL_ACL_RIGHTS', 'manual_full': 'DDN_MANUAL_ACL_RIGHTS',
+        'shared_inheritance': 'DDN_MANUAL_ACL_RIGHTS', 'inherited_root': 'DDN_MANUAL_ACL_OWNER',
+        'manual_owner': 'DDN_MANUAL_ACL_OWNER', 'system_sid': 'DDN_MANUAL_SID',
+    }.get(case)
+    assert result.returncode == int(expected is not None), result
+    if expected:
+        assert expected in result.stdout.decode()
+
+
+@pytest.mark.parametrize('case', [
+    'approved', 'bad_sid', 'owner_query_failed', 'bad_binary', 'bad_pid',
+    'wrong_directory', 'wrong_port', 'lan_listener', 'extra_listener', 'pid_reused',
+])
+def test_manual_restore_requires_exact_postmaster_identity(tmp_path, case):
+    binary = tmp_path/'postgres.exe'
+    binary.write_bytes(b'fictitious binary')
+    directory = tmp_path if case != 'wrong_directory' else tmp_path/'GVA'
+    (tmp_path/'postmaster.pid').write_text(f'123\n{directory}\n0\n{5432 if case == "wrong_port" else 55433}\n')
+    code = load_ps_functions('provisionar_servicos.ps1', 'Stop-DDNInstall', 'Get-DDNManualPostmaster')
+    code += '$dir='+quote(tmp_path)+';$binary='+quote(binary)+';$case='+quote(case)+';'
+    code += r'''
+$sid='S-1-5-21-120-340-560-1001'
+$hash=(Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
+if($case -eq 'bad_binary'){$hash='WRONG'}
+$created=[DateTime]::UtcNow
+function Assert-DDNManualAcl($Path,$Sid,[bool]$ClusterChild) {
+    if($Path -ne (Join-Path $dir 'postmaster.pid') -or -not $ClusterChild -or $Sid -ne 'S-1-5-21-120-340-560-1001'){throw 'Wrong PID ACL'}
+}
+function Get-NetTCPConnection($LocalPort,$State) {
+    if($LocalPort -ne 55433 -or $State -ne 'Listen'){throw 'Wrong listener query'}
+    $addr='127.0.0.1';$processId=123
+    if($case -eq 'lan_listener'){$addr='0.0.0.0'}
+    if($case -eq 'bad_pid'){$processId=321}
+    [pscustomobject]@{LocalAddress=$addr;OwningProcess=$processId}
+    if($case -eq 'extra_listener'){[pscustomobject]@{LocalAddress='::';OwningProcess=123}}
+}
+function Get-CimInstance($ClassName,$Filter) {
+    if($ClassName -ne 'Win32_Process' -or $Filter -ne 'ProcessId=123'){throw 'Wrong process query'}
+    [pscustomobject]@{ExecutablePath=$binary;CreationDate=$created}
+}
+function Invoke-CimMethod($InputObject,$MethodName) {
+    if($InputObject.ExecutablePath -ne $binary -or $MethodName -ne 'GetOwnerSid'){throw 'Wrong owner query'}
+    $code=0;$reported=$sid
+    if($case -eq 'bad_sid'){$reported='S-1-5-21-120-340-560-1002'}
+    if($case -eq 'owner_query_failed'){$code=2}
+    [pscustomobject]@{ReturnValue=$code;Sid=$reported}
+}
+try {
+    $first=Get-DDNManualPostmaster $dir 55433 $sid $hash
+    if($case -eq 'pid_reused'){$created=$created.AddSeconds(1)}
+    $second=Get-DDNManualPostmaster $dir 55433 $sid $hash
+    if($first -cne $second){throw 'DDN_MANUAL_IDENTITY_CHANGED'}
+    exit 0
+} catch { Write-Output $_.Exception.Message; exit 1 }
+'''
+    result = run_ps(code)
+    expected = {
+        'bad_sid': 'DDN_MANUAL_PROCESS_OWNER', 'owner_query_failed': 'DDN_MANUAL_PROCESS_OWNER',
+        'bad_binary': 'DDN_MANUAL_BINARY', 'pid_reused': 'DDN_MANUAL_IDENTITY_CHANGED',
+    }.get(case, None if case == 'approved' else 'DDN_MANUAL_CLUSTER_IDENTITY')
+    assert result.returncode == int(expected is not None), result
+    if expected:
+        assert expected in result.stdout.decode()
+
+
+@pytest.mark.parametrize('case', ['clean', 'pid_file', 'listener', 'dirty', 'other_cluster', 'manual_acl'])
+def test_restored_scm_requires_clean_shutdown_and_definitive_acl(tmp_path, case):
+    cluster = tmp_path/'postgres'
+    cluster.mkdir()
+    (cluster/('postmaster.pid' if case == 'pid_file' else 'PG_VERSION')).write_text('17')
+    control = tmp_path/'control.ps1'
+    state = 'in production' if case == 'dirty' else 'shut down'
+    identifier = '321' if case == 'other_cluster' else '123'
+    control.write_text(f"param([string]$D)\n$global:LASTEXITCODE=0\n'Database cluster state: {state}'\n"
+                       f"'Database system identifier: {identifier}'\n")
+    code = load_ps_functions('provisionar_servicos.ps1', 'Stop-DDNInstall', 'Assert-DDNRestoredClusterStopped')
+    code += '$dir='+quote(cluster)+';$control='+quote(control)+';$case='+quote(case)+';'
+    code += r'''
+function Assert-Protected($Path){
+    if($case -eq 'manual_acl' -and (Split-Path -Leaf $Path) -eq 'PG_VERSION'){
+        throw 'Writable by another identity'
+    }
+}
+function Get-NetTCPConnection($LocalPort,$State,$ErrorAction){
+    if($case -eq 'listener'){[pscustomobject]@{LocalAddress='127.0.0.1'}}
+}
+try { Assert-DDNRestoredClusterStopped $dir 55433 '123' $control; exit 0 }
+catch { Write-Output $_.Exception.Message; exit 1 }
+'''
+    expected = {
+        'pid_file': 'DDN_CLUSTER_MUST_BE_STOPPED', 'listener': 'DDN_CLUSTER_MUST_BE_STOPPED',
+        'dirty': 'DDN_CLUSTER_CLEAN_SHUTDOWN_REQUIRED', 'other_cluster': 'DDN_CLUSTER_CLEAN_SHUTDOWN_REQUIRED',
+        'manual_acl': 'Writable by another identity',
+    }.get(case)
+    result = run_ps(code)
+    assert result.returncode == int(expected is not None), result
+    if expected:
+        assert expected in result.stdout.decode()
+
+
 def test_management_scripts_parse_and_missing_ownership_proof_refuses_actions(tmp_path):
     for name in (p.name for p in (ROOT/'windows').glob('*.ps1')):
         script=ROOT/'windows'/name

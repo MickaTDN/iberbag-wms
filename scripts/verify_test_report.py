@@ -633,6 +633,7 @@ REQUIRED_WINDOWS.update({
     'test_ddn_management.test_manual_restore_acl_is_limited_to_approval',
     'test_ddn_management.test_manual_restore_requires_exact_postmaster_identity',
     'test_ddn_management.test_restored_scm_requires_clean_shutdown_and_definitive_acl',
+    'test_ddn_management.test_crl_rotation_keeps_acl_and_recovers_partial_pair',
 })
 
 if __name__=='__main__':main()

@@ -355,5 +355,98 @@ sintéticos e com os meios de recuperação e a janela de paragem aprovados.
    comprovada, na ordem HTTPS → WMS → PostgreSQL. Rever antes de voltar a arrancar
    os processos manuais, que só podem usar as portas com os serviços DDN parados.
    Não retirar provas, remover serviços nem voltar a tentar a instalação sem
-   reconciliação técnica. A rotação futura da CRL requer nova validação de
-   certificado, ficheiro e configuração no ensaio.
+   reconciliação técnica. Para renovar a CRL de uma instalação operacional,
+   seguir o procedimento abaixo.
+
+## Renovação da CRL no Clevo com SCM
+
+Renovar a CRL atual antes de **18/12/2026 às 15:33:48 UTC**. Usar
+o `windows\renovar_crl.ps1` do ZIP sintético atualizado e verificado por
+SHA-256 e manifesto de origem independente. Extrair o ZIP para uma pasta
+privada de manutenção. Manter a instalação operacional e executar o script
+a partir do ZIP extraído, numa sessão Windows PowerShell elevada. A renovação
+usa a identidade SCM existente e a publicação dinâmica do ficheiro pelo Caddy.
+
+1. Na estação privada da CA, usar a mesma CA e o registo original de revogações.
+   Conferir os números de série, datas e motivos face à CRL anterior. Usar uma
+   CRL completa, direta e assinada com a CA existente. A data de emissão e a
+   data de próxima atualização avançam. Quando já existe número de CRL, este
+   também avança. A chave cifrada fica nessa estação, e a senha só é introduzida
+   no pedido interativo da ferramenta. Se a CA usa OpenSSL com a configuração
+   e índice originais, executar nesse ambiente:
+
+   ```powershell
+   & openssl ca -config $CaConfig -gencrl -out $CrlPem
+   if ($LASTEXITCODE -ne 0) { throw 'Falha ao emitir a CRL.' }
+   & openssl crl -in $CrlPem -outform DER -out $CrlDer
+   if ($LASTEXITCODE -ne 0) { throw 'Falha ao exportar DER.' }
+   & openssl crl -inform DER -in $CrlDer -noout -verify -CAfile $CaPublica
+   if ($LASTEXITCODE -ne 0) { throw 'Falha na assinatura da CRL.' }
+   & openssl crl -inform DER -in $CrlDer -noout -issuer -lastupdate -nextupdate -crlnumber
+   Get-FileHash -LiteralPath $CrlDer -Algorithm SHA256
+   ```
+
+   Definir as quatro variáveis com os caminhos privados correspondentes,
+   usando o certificado público original como `$CaPublica`. Se a CA foi
+   gerida por outra ferramenta, usar a emissão de CRL completa dessa
+   ferramenta com o seu registo original. Se esse registo estiver em falta,
+   reconciliar as revogações antes de emitir. Conservar a evidência da emissão
+   na estação da CA. Levar ao Clevo só a CRL DER pública e confirmar o SHA-256
+   por via independente da transferência do ficheiro.
+
+2. No Clevo, executar em Windows PowerShell elevado. Usar uma pasta privada
+   para o ZIP extraído e outra para a candidata DER. Confirmar o estado dos
+   três serviços e registar o estado da GVA antes do ensaio.
+
+   ```powershell
+   $rotacao = 'C:\CAMINHO-PRIVADO\PACOTE-VERIFICADO\windows\renovar_crl.ps1'
+   $candidata = 'C:\CAMINHO-PRIVADO\ddn-nova.crl'
+   $sha = '<SHA-256 registado na estacao da CA>'
+   & $rotacao -Action Check
+   if ($LASTEXITCODE -ne 0) { throw 'Estado inicial por verificar.' }
+   & $rotacao -Action Apply -Candidate $candidata -Sha256 $sha
+   if ($LASTEXITCODE -ne 0) { throw 'Renovacao falhou. Rever o estado de recuperacao DDN.' }
+   & $rotacao -Action Check
+   if ($LASTEXITCODE -ne 0) { throw 'Validacao apos renovacao falhou.' }
+   & $rotacao -Action Apply -Candidate $candidata -Sha256 $sha
+   if ($LASTEXITCODE -ne 0) { throw 'Repeticao falhou.' }
+   ```
+
+   Esperar `DDN_CRL_RENEWED`, `DDN_CRL_OK` e `DDN_CRL_UNCHANGED` por
+   esta ordem. O script valida a assinatura, CDP, validade, revogações
+   existentes e hashes SCM. O teste de saúde confirma a CRL descarregada no
+   CDP em loopback e o HTTPS com verificação de revogação ativa no Windows.
+   Conferir que o SHA-256 da CRL publicada coincide com a candidata e com
+   a entrada de `DDN_SERVICES.json`, e que as ACL, contas, dependências e
+   estados SCM coincidem com os valores anteriores. Confirmar que a porta
+   8480 continua limitada a `127.0.0.1` e que a GVA mantém o estado observado.
+   A CRL é local ao Clevo e a cache do Windows pode conservar a CRL anterior
+   até à sua expiração.
+
+3. Ensaiar a reversão **enquanto a CRL anterior estiver em vigor** e voltar a
+   publicar a nova na mesma janela. O diário protegido
+   `DDN_CRL_ROTATION.json` guarda os pares desta rotação. Em caso de
+   falha na saúde após publicação, o script tenta repor o par anterior
+   em vigor. Após uma interrupção ou reinício, `Resume` conclui a
+   publicação do par novo e `Rollback` repõe o anterior. Ambos recusam
+   ficheiros que divergirem dos estados registados. Preservar o diário e
+   os ficheiros se a recuperação falhar. Se a CRL anterior já expirou,
+   concluir com `Resume` depois de corrigir a causa. A substituição de cada
+   ficheiro é atómica. O diário permite reconciliar ambos em caso de
+   interrupção entre substituições.
+
+   ```powershell
+   & $rotacao -Action Rollback
+   if ($LASTEXITCODE -ne 0) { throw 'Rollback por verificar.' }
+   & $rotacao -Action Check
+   if ($LASTEXITCODE -ne 0) { throw 'Par anterior por verificar.' }
+   & $rotacao -Action Resume
+   if ($LASTEXITCODE -ne 0) { throw 'Nova publicacao por verificar.' }
+   & $rotacao -Action Check
+   if ($LASTEXITCODE -ne 0) { throw 'Estado final por verificar.' }
+   ```
+
+   Registar a nova data de expiração UTC. Se a CRL já tiver expirado antes
+   do início, registar a falha esperada de `Check`. `Apply` pode renovar
+   a CRL expirada se os hashes, as identidades SCM e a candidata passarem
+   as verificações. A reversão para a CRL expirada fica indisponível.

@@ -6,7 +6,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from iberbag.windows_crl import crl_path, verify
+from iberbag.windows_crl import crl_path, verify, verify_renewal
 
 
 def test_local_crl_validates_issuer_cdp_expiry_and_revocation():
@@ -42,3 +42,34 @@ def test_local_crl_validates_issuer_cdp_expiry_and_revocation():
     revoked_der = builder.add_revoked_certificate(revoked).sign(ca_key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
     with pytest.raises(ValueError, match='refused'):
         verify(leaf_pem, ca_pem, revoked_der, path, now=now)
+
+    entry = (x509.RevokedCertificateBuilder().serial_number(30).revocation_date(now-timedelta(days=1))
+             .add_extension(x509.CRLReason(x509.ReasonFlags.key_compromise), False).build())
+    def full_crl(last, expires, *, key=ca_key, number=6, entries=(entry,), delta=False):
+        crl = (x509.CertificateRevocationListBuilder().issuer_name(issuer)
+               .last_update(last).next_update(expires).add_extension(x509.CRLNumber(number), False))
+        if delta:
+            crl = crl.add_extension(x509.DeltaCRLIndicator(5), True)
+        for item in entries:
+            crl = crl.add_revoked_certificate(item)
+        return crl.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+
+    previous = full_crl(now-timedelta(days=1), now+timedelta(minutes=10), number=5)
+    renewed = full_crl(now-timedelta(minutes=1), now+timedelta(days=2))
+    for candidate in (renewed, previous):
+        verify_renewal(leaf_pem, ca_pem, previous, candidate, path, now=now)
+    verify_renewal(leaf_pem, ca_pem, previous, renewed, path, now=now, rollback=True)
+    after_expiry = now+timedelta(hours=1)
+    verify_renewal(leaf_pem, ca_pem, previous, renewed, path, now=after_expiry)
+    with pytest.raises(ValueError, match='refused'):
+        verify_renewal(leaf_pem, ca_pem, previous, renewed, path, now=after_expiry, rollback=True)
+    for overrides, message in (
+        ({'entries': ()}, 'revocations'),
+        ({'entries': (entry, revoked)}, 'refused'),
+        ({'key': leaf_key}, 'refused'),
+        ({'number': 5}, 'number'),
+        ({'delta': True}, 'complete direct'),
+    ):
+        invalid = full_crl(now-timedelta(minutes=1), now+timedelta(days=2), **overrides)
+        with pytest.raises(ValueError, match=message):
+            verify_renewal(leaf_pem, ca_pem, previous, invalid, path, now=now)

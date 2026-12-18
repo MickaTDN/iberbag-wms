@@ -33,6 +33,53 @@ def load_ps_functions(script, *names):
     )
 
 
+def test_crl_rotation_keeps_acl_and_recovers_partial_pair(tmp_path):
+    root = tmp_path/'release'
+    tls = tmp_path/'tls'
+    public = tls/'public-crl'
+    for path in (root, tls, public):
+        path.mkdir()
+    code = load_ps_functions('renovar_crl.ps1', 'Get-DDNHash', 'Set-DDNRotationFile', 'Set-DDNRotationPair')
+    code += load_ps_functions('gestao.ps1', 'Assert-Protected')
+    code += '. '+quote(ROOT/'windows/segredo_servico.ps1')+';'
+    code += '$root='+quote(root)+';$tls='+quote(tls)+';$public='+quote(public)+';'
+    code += r'''
+$aclSections=[Security.AccessControl.AccessControlSections]'Owner,Group,Access'
+$crl=Join-Path $public 'ddn.crl'
+$registry=Join-Path $root 'DDN_SERVICES.json'
+$journal=Join-Path $root 'DDN_CRL_ROTATION.json'
+$https='S-1-5-21-120-340-560-1001'
+$utf8=[Text.Encoding]::UTF8
+[IO.File]::WriteAllText($crl,'old CRL')
+[IO.File]::WriteAllText($registry,'old registry')
+Set-DDNPrivateAcl $crl $https 'Read'
+Set-DDNPrivateAcl $registry 'S-1-5-32-544' 'FullControl'
+$crlAcl=(Get-Acl -LiteralPath $crl).GetSecurityDescriptorSddlForm($aclSections)
+$registryAcl=(Get-Acl -LiteralPath $registry).GetSecurityDescriptorSddlForm($aclSections)
+$old=@{crl=[Convert]::ToBase64String($utf8.GetBytes('old CRL'));registry=[Convert]::ToBase64String($utf8.GetBytes('old registry'))}
+$new=@{crl=[Convert]::ToBase64String($utf8.GetBytes('new CRL'));registry=[Convert]::ToBase64String($utf8.GetBytes('new registry'))}
+function Assert-DDNStatus([bool]$RequireHealth){if(-not $RequireHealth){throw 'Expected strict health check'}}
+Set-DDNRotationFile $journal ($utf8.GetBytes('journal')) $registry $root
+Set-DDNRotationFile $crl ($utf8.GetBytes('new CRL')) $crl $tls
+if([IO.File]::ReadAllText($registry) -cne 'old registry'){throw 'Expected interrupted transaction'}
+Set-DDNRotationPair $old
+if([IO.File]::ReadAllText($crl) -cne 'old CRL'){throw 'Rollback failed'}
+Set-DDNRotationPair $new
+$stamp=(Get-Item -LiteralPath $crl).LastWriteTimeUtc
+Set-DDNRotationPair $new
+if([IO.File]::ReadAllText($crl) -cne 'new CRL' -or [IO.File]::ReadAllText($registry) -cne 'new registry' -or
+   (Get-Item -LiteralPath $crl).LastWriteTimeUtc -ne $stamp){throw 'Inconsistent or repeated write'}
+if((Get-Acl -LiteralPath $crl).GetSecurityDescriptorSddlForm($aclSections) -cne $crlAcl -or
+   (Get-Acl -LiteralPath $registry).GetSecurityDescriptorSddlForm($aclSections) -cne $registryAcl){
+   throw 'ACL changed'
+}
+if(@(Get-ChildItem -LiteralPath $public -Force).Count -ne 1 -or
+   (Get-ChildItem -Path $root,$tls -Filter '*.tmp' -Force)){throw 'Unexpected staged file'}
+'''
+    result = run_ps(code)
+    assert result.returncode == 0, result
+
+
 @pytest.mark.parametrize('case', [
     'approved', 'other_writer', 'manual_full', 'shared_inheritance', 'inherited_root',
     'manual_owner', 'system_sid',

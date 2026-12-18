@@ -37,7 +37,7 @@ senhas/comandos de fornecedor. Checklist obrigatória antes de GESTAO_DDN → 7:
   porta **55433**, SCRAM; base **ddn_wms_ensaio_test**. Se porta ocupada, parar/escolher
   alternativa aprovada, nunca reconfigurar GVA 55432/8765/8443.
 - Preparar esquema pela opção 8; administrador fictício pela 9; grants runtime pela
-  ferramenta existente. Rever `validate_runtime` e head **ddn_0022**. Não executar
+  ferramenta existente. Rever `validate_runtime` e head **ddn_0025**. Não executar
   migrações sobre base existente sem backup/restauro reconciliado.
 - Parar cluster DDN, conferir ausência de postmaster.pid e registar system_identifier
   real por pg_controldata em DDN_CLUSTER.json. Aplicar owner/ACL administrativas.
@@ -101,8 +101,8 @@ reduz a execução a pontos verificáveis, sem eliminar controlos de segurança.
    Registar todas as heads, sem publicar credenciais ou dados.
 5. Se o rollback deixou o esquema DDN sem tabelas, confirmar novamente a
    instância e só então usar a opção **3 do bootstrap → 8 do menu WMS** com
-   `DDN ISOLADO` e `VAZIA`. Confirmar `ddn_0022`, marcador do catálogo `1`
-   e os cinco contextos, incluindo NKT/Escapães. Se já estiver em `ddn_0022`
+   `DDN ISOLADO` e `VAZIA`. Confirmar `ddn_0025`, marcador do catálogo `1`
+   e os cinco contextos, incluindo NKT/Escapães. Se já estiver em `ddn_0025`
    com catálogo inicializado, avançar para as verificações de contas e health
    sem repetir a preparação. Se o catálogo estiver em falta, parar para rever
    o estado dos dados e autorizar separadamente a inicialização. Numa revisão
@@ -168,3 +168,299 @@ Para remoção manual, inventariar e parar só os serviços DDN, verificar o bac
 restauro, retirar só serviços, regra 8447 e atalhos DDN confirmados e preservar dados
 e backups. Voltar a comprovar a disponibilidade da GVA. Registar resultados antes de
 declarar homologação.
+
+### Atualizar o ensaio Iberbag para a revisão ddn_0025
+
+Parar apenas WMS e HTTPS DDN. Guardar o ZIP e ambiente anteriores, os registos dos
+serviços, a configuração local, o material TLS e as referências de credenciais.
+Criar backup DDN cifrado e testar o restauro numa base de ensaio vazia. Na cópia
+restaurada, executar primeiro a pré-visualização e depois a aplicação explícita
+da atualização pelo assistente. Confirmar a revisão ddn_0025, verificar rascunhos,
+pendentes, saldos e PDFs arquivados, e comprovar uma saída parcial fictícia.
+Só depois repetir com a base de ensaio do Clevo. Preservar a GVA e as suas portas.
+Em caso de falha, manter os serviços DDN parados e recuperar a partir do backup
+verificado com o ambiente anterior.
+
+Após migrar o esquema, fazer a conferência física do catálogo de Ovar com Iberbag
+e Cosmopak. Em Definições → Catálogo físico de Ovar, registar a evidência e migrar
+o catálogo. O lote corre numa única transação. Perante stock sem catálogo,
+capacidade incompatível ou movimentos por reconciliar, resolver a ocorrência pelo
+circuito administrativo e repetir. Guardar a base e o ambiente antigos. Confirmar
+que ambos os contextos veem a mesma ocupação e que uma nova posição tem capacidade
+comum de uma palete. Validar também a receção de conjuntos sobrepostos e o inventário
+online num telemóvel com HTTPS confiável.
+
+Em instalações já na revisão ddn_0024, usar a mesma atualização verificada para
+ddn_0025 com a conta de manutenção. Manter as permissões restritas do runtime.
+Retomar a receção em rascunho e confirmar com a conta normal de operação. No ensaio
+de três paletes, conferir duas atribuídas ao pendente, uma por arrumar e o PDF da
+entrada. Confirmar que os documentos já arquivados permanecem iguais.
+
+## Transição no Clevo do processo manual para SCM
+
+Destino deste ensaio: Windows 10 22H2, PostgreSQL 17 em `127.0.0.1:55433`, base
+`ddn_wms_restore_pr43_test`, conta `ddn_wms_runtime` e owner dedicado já existentes.
+O WMS usa `127.0.0.1:8100` e o Caddy serve HTTPS em 8447. Executar só com dados
+sintéticos e com os meios de recuperação e a janela de paragem aprovados.
+
+1. Registar o estado dos seis serviços GVA, portas, caminhos e contas antes da
+   operação. Preservar a configuração da GVA. Confirmar que os três nomes
+   `DDNWMS-Test-Postgres`, `DDNWMS-Test-WMS` e `DDNWMS-Test-HTTPS` estão livres.
+   Guardar cópia privada do estado manual, do cluster DDN e do material TLS DDN.
+2. Verificar ZIP, COMMIT e SHA-256 do manifesto pelo log do workflow. Preparar uma
+   pasta protegida nova em `C:\Program Files\DDN WMS Ensaio` com os componentes
+   oficiais PostgreSQL 17 aprovados e o Python 3.12. Preparar o ambiente pela opção 1
+   do assistente enquanto as portas DDN estão livres. Se necessário, parar
+   temporariamente o PostgreSQL manual pelo `pg_ctl` DDN com o caminho exato do
+   cluster. Voltar a arrancar apenas o PostgreSQL manual em loopback para atualizar
+   e aprovar a base. Preservar o ambiente manual anterior.
+3. Com WMS e Caddy manuais parados, verificar que o PostgreSQL manual abre a base
+   certa. Usar a conta **owner já existente**, após backup cifrado e restauro
+   reconciliado. Num PowerShell dedicado à manutenção, com a sessão livre de
+   configurações `PG*` e `WMS_*` herdadas, executar a pré-visualização no Python
+   aprovado do pacote (ajustar o caminho se a opção 4 criou outra venv):
+
+   ```powershell
+   Set-Location 'C:\Program Files\DDN WMS Ensaio'
+   $python = '.\.ddn-venv\Scripts\python.exe'
+   $env:WMS_DB_HOST = '127.0.0.1'
+   $env:WMS_DB_PORT = '55433'
+   $env:WMS_DB_NAME = 'ddn_wms_restore_pr43_test'
+   $env:WMS_DB_USER = 'ddn_wms_owner'
+   & $python -m iberbag.server upgrade-preview
+   ```
+
+   Usar o nome exato do owner existente. Confirmar `from=ddn_0024` e
+   `to=ddn_0025`; depois executar `& $python -m iberbag.server upgrade-apply
+   --backup-folder 'C:\CAMINHO-PRIVADO-DO-BACKUP-VERIFICADO'` na mesma sessão.
+   Se já estiver em `ddn_0025`, basta a pré-visualização. Conferir revisão,
+   histórico e PDFs e validar os privilégios do runtime existente. Fechar essa
+   sessão antes de executar o provisionador.
+4. Preservar o cluster em `C:\ProgramData\DDNWMS-Ensaio\postgres`. O procedimento
+   exige este caminho e a distribuição aprovada do instalador, com hash igual ao
+   binário do processo PostgreSQL manual. Registar o identificador decimal real de
+   `pg_controldata -D C:\ProgramData\DDNWMS-Ensaio\postgres`, sem copiar um ID de
+   outro cluster. Em `DDN_CLUSTER.json` protegido no cluster, usar `mode`
+   `homologacao`, `database` `ddn_wms_restore_pr43_test`, `port` `55433` e esse
+   `system_identifier` como texto. Manter `DDN_ENSAIO.json` e `DDN_LOCAL.json` com
+   a base padrão do assistente. A seleção SCM do restauro provém da aprovação.
+5. Obter o SHA-256 independente do backup cifrado sintético e o seu relatório
+   `restore-*.json` reconciliado. A aprovação verifica a cifra e compara **todo**
+   o inventário atual da base com o manifesto autenticado. Se houve movimentos
+   após o restauro, fazer novo backup cifrado da base de ensaio e ensaiar o
+   restauro numa **base de verificação separada** antes de usar esse backup.
+   Guardar a evidência à parte na ACL privada do responsável. Na sessão da
+   conta Windows conhecida que iniciou o PostgreSQL, obter o seu SID com
+   `whoami /user`. Conferir esse SID com o proprietário do PID registado em
+   `postgres\postmaster.pid`; o provisionador repete essa verificação via CIM
+   e confirma o binário, a porta e o cluster. Em `DDNWMS-Ensaio` e
+   `postgres`, manter herança desativada e proprietário Administradores ou
+   SYSTEM. A entrada temporária de escrita é só para aquele SID, até
+   `Modify`. Em `DDNWMS-Ensaio` essa entrada aplica-se apenas à própria
+   pasta. Em `postgres` pode aplicar-se aos ficheiros e subpastas, com
+   exceção de `DDN_CLUSTER.json`, que mantém a ACL administrativa protegida.
+   Nenhuma outra identidade pode escrever no cluster. Preservar a ACL do
+   PostgreSQL enquanto estiver em execução. Ainda com só o PostgreSQL manual
+   a correr, num Windows PowerShell elevado pela via normal, executar:
+
+   ```powershell
+   & 'C:\Program Files\DDN WMS Ensaio\windows\provisionar_servicos.ps1' `
+     -ApproveRestoredDatabase ddn_wms_restore_pr43_test `
+     -BackupDirectory 'C:\CAMINHO-PRIVADO-DO-BACKUP-VERIFICADO' `
+     -ManualPostgresSid '<SID obtido na sessão do PostgreSQL manual>'
+   ```
+
+   Substituir o caminho pelo da evidência. Aceitar o manifesto do pacote obtido
+   pelo canal independente e responder aos pedidos de proveniência, cifra e
+   credencial owner. A operação é de leitura na base, preserva as ACL de dados
+   e cria `DDN_RESTORE_APPROVED.json` protegido só após reconciliação e nova
+   validação do processo manual. A prova vincula o cluster, a base e o OID.
+   O instalador sela esta prova por DPAPI para o SID WMS e revalida o destino
+   efetivo e os privilégios em cada arranque. Se a aprovação falhar, preservar
+   a evidência e rever estado e origem antes de repetir.
+6. Preparar `C:\ProgramData\DDNWMS-Ensaio\tls` com ACL administrativa protegida.
+   Reutilizar `server.crt` e `server.key` de servidor DDN. Para CRL, adicionar só
+   o certificado **público** emissor `issuer.crt` em PEM e `public-crl\ddn.crl` em
+   DER. Essa subpasta deve conter apenas a CRL. Guardar a chave privada da CA
+   fora das pastas DDN dos serviços. Em `DDN_HTTPS.json` protegido pôr o DNS do
+   certificado como `hostname` e, em `crl_path`, o caminho exato do CDP
+   `http://127.0.0.1:8480` já inscrito no certificado (por exemplo,
+   `/pki/ddn.crl`). Manter a confiança e a política TLS normais. Este CDP é local
+   ao Clevo e não fornece validação de revogação a clientes remotos.
+7. Parar o servidor HTTP manual da CRL, se separado, pelo seu processo DDN
+   identificado. Parar o PostgreSQL pelo `pg_ctl` DDN no cluster exato,
+   usando a conta Windows manual. Com as ACL ainda intactas, confirmar
+   encerramento limpo:
+
+   ```powershell
+   $root = 'C:\Program Files\DDN WMS Ensaio'
+   $data = 'C:\ProgramData\DDNWMS-Ensaio'
+   $pgdata = Join-Path $data 'postgres'
+   $bin = Join-Path $root 'components\postgres\bin'
+   & (Join-Path $bin 'pg_ctl.exe') stop -D $pgdata -m fast -w
+   if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath (Join-Path $pgdata 'postmaster.pid'))) {
+       throw 'PostgreSQL DDN ainda não confirmado como parado.'
+   }
+   $env:LC_MESSAGES = 'C'
+   $env:LANG = 'C'
+   $control = & (Join-Path $bin 'pg_controldata.exe') -D $pgdata
+   if ($LASTEXITCODE -ne 0 -or -not ($control -match '^Database cluster state:\s*shut down\s*$')) {
+       throw 'Encerramento limpo por confirmar.'
+   }
+   ```
+
+   Só depois, num Windows PowerShell elevado, repetir as definições de
+   `$root`, `$data` e `$pgdata` acima. Confirmar o identificador do cluster
+   no `pg_controldata` face ao marcador e à prova e executar o bloco abaixo.
+   As ACL administrativas definitivas abrangem as duas pastas e o conteúdo
+   do cluster. O bloco não percorre TLS nem qualquer pasta da GVA.
+
+   ```powershell
+   $ErrorActionPreference = 'Stop'
+   $listeners = Get-NetTCPConnection -State Listen
+   if ((Test-Path -LiteralPath (Join-Path $pgdata 'postmaster.pid')) -or
+       ($listeners | Where-Object LocalPort -in @(55433, 8100, 8447, 8480))) {
+       throw 'Um processo DDN ainda pode estar ativo. Confirmar identidades antes de continuar.'
+   }
+   $paths = @(Get-Item -LiteralPath $data, $pgdata -Force)
+   if ($paths | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) {
+       throw 'Caminho DDN inesperado.'
+   }
+   $paths += @(Get-ChildItem -LiteralPath $pgdata -Recurse -Force)
+   if ($paths | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) {
+       throw 'Reparse point no cluster DDN.'
+   }
+   . (Join-Path $root 'windows\segredo_servico.ps1')
+   foreach ($path in $paths) {
+       Set-DDNPrivateAcl $path.FullName 'S-1-5-32-544' 'FullControl'
+   }
+   ```
+
+   Executar `GESTAO_DDN.bat → 7` com UAC visível. O provisionador volta a
+   verificar as ACL, a ausência de PID e listener e o encerramento limpo
+   do mesmo cluster antes de criar serviços. Confirmar o destino de ensaio e introduzir
+   só a senha runtime existente quando pedida. O instalador reutiliza os dados
+   e credenciais PostgreSQL, cria três serviços DDN e separa os logs/temporários
+   SCM dos manuais. Não executar `initdb`, recriar roles ou eliminar ficheiros
+   do cluster. Nenhuma regra de firewall ou trust store é alterada por esta opção.
+8. Validar o estado SCM, `/health` HTTP e HTTPS, o bind loopback de 55433, 8100 e
+   8480 e a CRL em caminho único servida pelo processo Caddy de 8447. Confirmar a
+   validação HTTPS com revogação no Clevo e que a CRL não responde por endereço
+   LAN. Confirmar arranque e paragem na ordem de dependências, autenticação,
+   reconciliação do stock/PDF, reinício físico, repetição da instalação sem
+   mudanças e os seis serviços GVA no mesmo estado. Dar a operação por concluída
+   só após estas provas.
+9. Em falha parcial, guardar `DDN_INSTALLATION.json`, logs DDN, hashes e estados.
+   O instalador tenta pôr Manual/parados só os serviços criados e com identidade
+   comprovada, na ordem HTTPS → WMS → PostgreSQL. Rever antes de voltar a arrancar
+   os processos manuais, que só podem usar as portas com os serviços DDN parados.
+   Não retirar provas, remover serviços nem voltar a tentar a instalação sem
+   reconciliação técnica. Para renovar a CRL de uma instalação operacional,
+   seguir o procedimento abaixo.
+
+## Renovação da CRL no Clevo com SCM
+
+Renovar a CRL atual antes de **18/12/2026 às 15:33:48 UTC**. Usar
+o `windows\renovar_crl.ps1` do ZIP sintético atualizado e verificado por
+SHA-256 e manifesto de origem independente. Extrair o ZIP para uma pasta
+privada de manutenção. Manter a instalação operacional e executar o script
+a partir do ZIP extraído, numa sessão Windows PowerShell elevada. A renovação
+usa a identidade SCM existente e a publicação dinâmica do ficheiro pelo Caddy.
+
+1. Na estação privada da CA, usar a mesma CA e o registo original de revogações.
+   Conferir os mesmos números de série, datas e motivos da CRL anterior.
+   Esta renovação exige que as revogações sejam iguais também após rollback. Usar uma
+   CRL completa, direta e assinada com a CA existente. A data de emissão e a
+   data de próxima atualização avançam. Quando já existe número de CRL, este
+   também avança. A chave cifrada fica nessa estação, e a senha só é introduzida
+   no pedido interativo da ferramenta. Se a CA usa OpenSSL com a configuração
+   e índice originais, executar nesse ambiente:
+
+   ```powershell
+   & openssl ca -config $CaConfig -gencrl -out $CrlPem
+   if ($LASTEXITCODE -ne 0) { throw 'Falha ao emitir a CRL.' }
+   & openssl crl -in $CrlPem -outform DER -out $CrlDer
+   if ($LASTEXITCODE -ne 0) { throw 'Falha ao exportar DER.' }
+   & openssl crl -inform DER -in $CrlDer -noout -verify -CAfile $CaPublica
+   if ($LASTEXITCODE -ne 0) { throw 'Falha na assinatura da CRL.' }
+   & openssl crl -inform DER -in $CrlDer -noout -issuer -lastupdate -nextupdate -crlnumber
+   Get-FileHash -LiteralPath $CrlDer -Algorithm SHA256
+   ```
+
+   Definir as quatro variáveis com os caminhos privados correspondentes,
+   usando o certificado público original como `$CaPublica`. Se a CA foi
+   gerida por outra ferramenta, usar a emissão de CRL completa dessa
+   ferramenta com o seu registo original. Se esse registo estiver em falta,
+   reconciliar as revogações antes de emitir. Conservar a evidência da emissão
+   na estação da CA. Levar ao Clevo só a CRL DER pública e confirmar o SHA-256
+   por via independente da transferência do ficheiro.
+
+2. No Clevo, executar em Windows PowerShell elevado. Usar uma pasta privada
+   para o ZIP extraído e outra para a candidata DER. Confirmar o estado dos
+   três serviços e registar o estado da GVA antes do ensaio.
+
+   ```powershell
+   $rotacao = 'C:\CAMINHO-PRIVADO\PACOTE-VERIFICADO\windows\renovar_crl.ps1'
+   $candidata = 'C:\CAMINHO-PRIVADO\ddn-nova.crl'
+   $sha = '<SHA-256 registado na estacao da CA>'
+   & $rotacao -Action Check
+   if ($LASTEXITCODE -ne 0) { throw 'Estado inicial por verificar.' }
+   & $rotacao -Action Apply -Candidate $candidata -Sha256 $sha
+   if ($LASTEXITCODE -ne 0) { throw 'Renovacao falhou. Rever o estado de recuperacao DDN.' }
+   & $rotacao -Action Check
+   if ($LASTEXITCODE -ne 0) { throw 'Validacao apos renovacao falhou.' }
+   & $rotacao -Action Apply -Candidate $candidata -Sha256 $sha
+   if ($LASTEXITCODE -ne 0) { throw 'Repeticao falhou.' }
+   ```
+
+   Esperar `DDN_CRL_RENEWED`, `DDN_CRL_OK` e `DDN_CRL_UNCHANGED` por
+   esta ordem. O script valida a assinatura, CDP, validade, revogações
+   existentes e hashes SCM. O teste de saúde confirma a CRL descarregada no
+   CDP em loopback e o HTTPS com verificação de revogação ativa no Windows.
+   Conferir que o SHA-256 da CRL publicada coincide com a candidata e com
+   a entrada de `DDN_SERVICES.json`, e que as ACL, contas, dependências e
+   estados SCM coincidem com os valores anteriores. Confirmar que a porta
+   8480 continua limitada a `127.0.0.1` e que a GVA mantém o estado observado.
+   A CRL é local ao Clevo e a cache do Windows pode conservar a CRL anterior
+   até à sua expiração.
+
+3. Ensaiar a reversão **enquanto a CRL anterior estiver em vigor** e voltar a
+   publicar a nova na mesma janela. O diário protegido
+   `DDN_CRL_ROTATION.json` guarda os pares desta rotação. Em caso de
+   falha na saúde após publicação, o script tenta repor o par anterior
+   em vigor. Após uma interrupção ou reinício, `Resume` conclui a
+   publicação do par novo e `Rollback` repõe o anterior. Ambos recusam
+   ficheiros que divergirem dos estados registados. Preservar o diário e
+   os ficheiros se a recuperação falhar. Se a CRL anterior já expirou,
+   concluir com `Resume` depois de corrigir a causa. A substituição de cada
+   ficheiro é atómica. O diário permite reconciliar ambos em caso de
+   interrupção entre substituições.
+
+   ```powershell
+   & $rotacao -Action Rollback
+   if ($LASTEXITCODE -ne 0) { throw 'Rollback por verificar.' }
+   & $rotacao -Action Check
+   if ($LASTEXITCODE -ne 0) { throw 'Par anterior por verificar.' }
+   & $rotacao -Action Resume
+   if ($LASTEXITCODE -ne 0) { throw 'Nova publicacao por verificar.' }
+   & $rotacao -Action Check
+   if ($LASTEXITCODE -ne 0) { throw 'Estado final por verificar.' }
+   ```
+
+   Registar a nova data de expiração UTC. Se a CRL já tiver expirado antes
+   do início, registar a falha esperada de `Check`. `Apply` pode renovar
+   a CRL expirada se os hashes, as identidades SCM e a candidata passarem
+   as verificações. A reversão para a CRL expirada fica indisponível.
+
+### Evidência de homologação física no Clevo
+
+- Renovação aprovada no Clevo com Windows 10 22H2 e DDN em SCM. Foram
+  observados `DDN_CRL_RENEWED`, `DDN_CRL_OK` e `DDN_CRL_UNCHANGED`, com
+  HTTPS saudável e o mesmo estado dos serviços DDN e GVA.
+- CRL n.º 2, emitida pela mesma CA, com zero revogações e válida até
+  25/12/2026 às 15:39 UTC. O rollback físico ficou por ensaiar porque a CRL
+  anterior já tinha expirado.
+- Durante o ensaio, a ACL de `DDN_CLUSTER.json` foi corrigida no Clevo de
+  `Modify` para `Read` para o SID do serviço PostgreSQL. O conteúdo e o
+  SHA-256 foram preservados. O provisionamento aplica esta ACL protegida
+  ao marcador e mantém `Modify` nos ficheiros de trabalho do PostgreSQL.

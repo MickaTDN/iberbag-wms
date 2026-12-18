@@ -15,7 +15,7 @@ WIN10_CHANNEL = 'windows10-synthetic'
 
 ROOT = Path(__file__).resolve().parent.parent
 PORTS = {'postgres': 55433, 'http': 8100, 'https': 8447}
-RESERVED_PORTS = {5432, 8000, 55432, 8765, 8443}
+RESERVED_PORTS = {5432, 8000, 55432, 8765, 8443, 8480}
 
 
 def isolated_environment():

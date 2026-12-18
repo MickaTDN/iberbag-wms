@@ -22,7 +22,7 @@ def main():
     http_port = int(os.environ.get('DDN_TEST_HTTP_PORT', '8100')) if isolated else 8000
     if not 1024 <= port <= 65535 or not 1024 <= http_port <= 65535 or port == http_port:
         raise SystemExit('Portas inválidas.')
-    if isolated and (port in (5432,8000,55432,8765,8443) or http_port in (5432,8000,55432,8765,8443)):
+    if isolated and (port in (5432,8000,55432,8765,8443,8480) or http_port in (5432,8000,55432,8765,8443,8480)):
         raise SystemExit('Portas reservadas; configurar recursos DDN próprios.')
     env['WMS_DB_PORT'] = str(port)
     env['WMS_HTTP_PORT'] = str(http_port)

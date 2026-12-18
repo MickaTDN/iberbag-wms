@@ -94,3 +94,24 @@ def confirm_transfer(db, actor, transfer_id):
     db.add(Audit(username=actor.username, action='CONFIRMAR_TRANSFERENCIA',
         details=f'Transferência {record.id}; {stock.id} → {target.id}; {record.quantidade} paletes; {record.source_local} → {local}.'))
     return record.id
+
+
+@operation
+def move_one_each(db, actor, key, stock_ids, local, *, destinations=None):
+    """Move one guide unit from each selected group in one transaction."""
+    import hashlib
+    key = request_key(key)
+    if not 1 <= len(stock_ids) <= 50 or len(set(stock_ids)) != len(stock_ids):
+        raise TransferError('Selecionar entre 1 e 50 grupos distintos.', 400)
+    keys = [key] + [hashlib.sha256(f'{key}:{index}'.encode()).hexdigest()[:32]
+                    for index in range(1, 50)]
+    existing = db.scalars(select(StockTransfer).where(StockTransfer.request_key.in_(keys))).all()
+    if existing and len(existing) != len(stock_ids):
+        raise TransferError('Este pedido já foi usado com outra seleção.')
+    destinations = destinations or {}
+    result = []
+    for line_key, stock_id in zip(keys, sorted(stock_ids)):
+        target = destinations.get(stock_id) or local
+        ident = review_transfer.__wrapped__(db, actor, line_key, stock_id, target, 1)
+        result.append(confirm_transfer.__wrapped__(db, actor, ident))
+    return result

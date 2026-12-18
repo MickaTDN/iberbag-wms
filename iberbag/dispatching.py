@@ -230,13 +230,16 @@ def review_preparation(db, actor, order_id, version, *, typed_selection=False):
     from .commercial import context
     commercial=context(db,order_id)
     from .stacked import enabled
-    if typed_selection and enabled(db): order.typed_selection = True
+    iberbag_office = bool(commercial) and enabled(db)
+    if iberbag_office or (typed_selection and enabled(db)):
+        order.typed_selection = True
+    allow_shortage = iberbag_office or (bool(commercial) and not order.typed_selection)
     consumed={}
     for line in lines(db, order_id):
         if resolve(db, line.lote) != line.artigo:
             raise DispatchError('A associação do lote mudou. Rever o rascunho.')
         if other_active(db, line, order_id): raise DispatchError('Existem reservas antigas para este lote; resolução administrativa necessária.')
-        for stock, entrada, qty in fifo(db, line,allow_shortage=bool(commercial) and not order.typed_selection,consumed=consumed):
+        for stock, entrada, qty in fifo(db, line,allow_shortage=allow_shortage,consumed=consumed):
             db.add(DispatchPick(line_id=line.id,stock_id=stock.id,quantidade=qty,carga=stock.carga,local=stock.local,entrada=entrada))
     order.reviewed_at = now_utc()
     db.add(Audit(username=actor.username,action='REVER_PREPARACAO',details=f'Preparação {order.id}; sem reserva temporária.'))
@@ -255,15 +258,17 @@ def confirm_preparation(db, actor, order_id):
         raise DispatchError('Rever a preparação antes de confirmar. Pedidos cancelados não descontam stock.')
     from .commercial import context
     commercial=context(db,order_id)
+    from .stacked import enabled
+    allow_shortage = bool(commercial) and (enabled(db) or not order.typed_selection)
     plan = picks(db, order_id)
-    if not plan and not commercial: raise DispatchError('Lista FIFO vazia.')
+    if not plan and not allow_shortage: raise DispatchError('Lista FIFO vazia.')
     consumed={}
     by_line = {line.id: line for line in lines(db, order_id)}
     if not by_line:raise DispatchError('Preparação sem linhas.')
     for line in by_line.values():
         if resolve(db,line.lote) != line.artigo or other_active(db,line,order_id):
             raise DispatchError('Lote em conflito ou com reservas antigas; requer reconciliação.')
-        current = fifo(db,line,allow_shortage=bool(commercial) and not order.typed_selection,consumed=consumed)
+        current = fifo(db,line,allow_shortage=allow_shortage,consumed=consumed)
         expected=[(s.id,s.carga,s.local,day,qty) for s,day,qty in current]
         recorded=[(p.stock_id,p.carga,p.local,p.entrada,p.quantidade) for p in plan if p.line_id==line.id]
         if expected != recorded:

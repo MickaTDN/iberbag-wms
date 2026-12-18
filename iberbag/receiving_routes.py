@@ -3,7 +3,7 @@ import secrets
 from urllib.parse import parse_qs
 from fastapi import APIRouter, Request, Depends, HTTPException
 from sqlalchemy import select, func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 from .app import database, identity, render, context, redirect, valid_csrf, forbidden
 from .database import Receipt, ReceiptLine, Putaway, PendingAllocation, ReceiptDocument
 from . import commercial
@@ -81,14 +81,15 @@ def edit_receipt(receipt_id: int, request: Request, db: Session = Depends(databa
         return forbidden(request, user, sess)
     lines = db.scalars(select(ReceiptLine).where(ReceiptLine.receipt_id == receipt.id).order_by(ReceiptLine.id)).all()
     return render(request, 'receipt_form.html', context(request, user, sess, receipt=receipt,
-        lines=lines, request_key=receipt.request_key))
+        lines=lines, received_pairs=service.received_pairs(db, receipt.id), request_key=receipt.request_key))
 
 
 @router.post('/receipts/review')
 def review_receipt(request: Request, data: dict = Depends(receiving_form), db: Session = Depends(database)):
     user, sess = form_actor(request, db, data)
     try:
-        rows = [(data.get(f'artigo_{i}', ''), data.get(f'lote_{i}', ''), data.get(f'quantidade_{i}', '')) for i in range(20)]
+        rows = [(data.get(f'artigo_{i}', ''), data.get(f'lote_{i}', ''), data.get(f'quantidade_{i}', ''),
+                 data.get(f'received_stacked_{i}', '')) for i in range(20)]
         rows = [row for row in rows if any(value.strip() for value in row)]
         receipt_id = service.save_receipt(db, user.id, data.get('request_key'), data.get('code'),
             data.get('received_on'), rows, integer(data['receipt_id']) if data.get('receipt_id') else None,
@@ -114,7 +115,7 @@ def receipt_detail(receipt_id: int, request: Request, db: Session = Depends(data
         try:preview=commercial.incoming_plan(db,receipt.id)
         except service.ReceivingError as error:preview_error=str(error)
     return render(request, 'receipt_detail.html', context(request, user, sess, receipt=receipt,
-        lines=lines,preview=preview,preview_error=preview_error,allocations=commercial.allocations(db,receipt.id),document=db.get(ReceiptDocument,receipt.id),pending={line.id: service.remaining(db, line) for line in lines}, events=events))
+        lines=lines,received_pairs=service.received_pairs(db, receipt.id),preview=preview,preview_error=preview_error,allocations=commercial.allocations(db,receipt.id),document=db.get(ReceiptDocument,receipt.id),pending={line.id: service.remaining(db, line) for line in lines}, events=events))
 
 
 @router.post('/receipts/{receipt_id}/confirm')
@@ -136,12 +137,13 @@ def pending_putaway(request: Request, page: int = 1, db: Session = Depends(datab
         Putaway.status == 'confirmed').group_by(Putaway.line_id).subquery()
     allocations=select(PendingAllocation.receipt_line_id,func.sum(PendingAllocation.quantidade).label('allocated')).group_by(PendingAllocation.receipt_line_id).subquery()
     balance = ReceiptLine.quantidade - func.coalesce(totals.c.placed, 0)-func.coalesce(allocations.c.allocated,0)
-    query = select(ReceiptLine, Receipt, balance.label('pending')).join(Receipt).outerjoin(
+    query = select(ReceiptLine, Receipt, balance.label('pending')).options(undefer(ReceiptLine.received_stacked)).join(Receipt).outerjoin(
         totals, totals.c.line_id == ReceiptLine.id).outerjoin(allocations,allocations.c.receipt_line_id==ReceiptLine.id).where(Receipt.status == 'confirmed', balance > 0)
     count = db.scalar(select(func.count()).select_from(query.subquery()))
     page = max(1, page)
     rows = db.execute(query.order_by(Receipt.received_on, ReceiptLine.id).offset((page - 1) * 50).limit(50)).all()
     return render(request, 'putaway.html', context(request, user, sess, rows=rows, page=page,
+        received_pairs={line.id for line, receipt, _ in rows if line.received_stacked},
         total_pages=max(1, (count + 49) // 50), request_keys={line.id: secrets.token_hex(16) for line, receipt, balance in rows}))
 
 
@@ -170,6 +172,33 @@ def putaway_detail(operation_id: int, request: Request, db: Session = Depends(da
     receipt = db.get(Receipt, line.receipt_id)
     return render(request, 'putaway_detail.html', context(request, user, sess, operation=operation,
         line=line, receipt=receipt,shared_position=shared))
+
+
+@router.post('/putaway/batch/review')
+def review_batch(request: Request, data: dict = Depends(receiving_form), db: Session = Depends(database)):
+    user, sess = form_actor(request, db, data)
+    locations = [data[f'local_{index}'].strip() for index in range(50)
+                 if data.get(f'local_{index}', '').strip()]
+    line_id = integer(data.get('line_id'))
+    try:
+        identifiers = service.review_putaway_batch(db, user.id, data.get('request_key'), line_id, locations)
+    except service.ReceivingError as error:
+        return render(request, 'putaway_batch.html', context(request, user, sess,
+            line=db.get(ReceiptLine, line_id), locations=locations, request_key=data.get('request_key'),
+            error=str(error), operations=[]), status=error.status)
+    return render(request, 'putaway_batch.html', context(request, user, sess,
+        operations=[db.get(Putaway, ident) for ident in identifiers]))
+
+
+@router.post('/putaway/batch/confirm')
+def confirm_batch(request: Request, data: dict = Depends(receiving_form), db: Session = Depends(database)):
+    user, sess = form_actor(request, db, data)
+    try:
+        identifiers = [integer(data[f'id_{index}']) for index in range(50) if f'id_{index}' in data]
+        service.confirm_putaway_batch(db, user.id, identifiers)
+        return redirect('/putaway')
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
 
 
 @router.post('/putaway/{operation_id}/confirm')

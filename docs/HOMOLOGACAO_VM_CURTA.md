@@ -451,3 +451,16 @@ usa a identidade SCM existente e a publicação dinâmica do ficheiro pelo Caddy
    do início, registar a falha esperada de `Check`. `Apply` pode renovar
    a CRL expirada se os hashes, as identidades SCM e a candidata passarem
    as verificações. A reversão para a CRL expirada fica indisponível.
+
+### Evidência de homologação física no Clevo
+
+- Renovação aprovada no Clevo com Windows 10 22H2 e DDN em SCM. Foram
+  observados `DDN_CRL_RENEWED`, `DDN_CRL_OK` e `DDN_CRL_UNCHANGED`, com
+  HTTPS saudável e o mesmo estado dos serviços DDN e GVA.
+- CRL n.º 2, emitida pela mesma CA, com zero revogações e válida até
+  25/12/2026 às 15:39 UTC. O rollback físico ficou por ensaiar porque a CRL
+  anterior já tinha expirado.
+- Durante o ensaio, a ACL de `DDN_CLUSTER.json` foi corrigida no Clevo de
+  `Modify` para `Read` para o SID do serviço PostgreSQL. O conteúdo e o
+  SHA-256 foram preservados. O provisionamento aplica esta ACL protegida
+  ao marcador e mantém `Modify` nos ficheiros de trabalho do PostgreSQL.

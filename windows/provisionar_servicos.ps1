@@ -10,6 +10,13 @@ function Write-DDNNew([string]$Path,[string]$Text){
     $stream=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try{$bytes=[Text.Encoding]::UTF8.GetBytes($Text);$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
 }
+function Set-DDNPostgresDataAcl([string]$DataDirectory,[string]$MarkerPath,[string]$Sid) {
+    foreach($item in @((Get-Item -LiteralPath $DataDirectory)) + @(Get-ChildItem -LiteralPath $DataDirectory -Recurse -Force)){
+        $rights=if($item.FullName -ieq $MarkerPath){'Read'}else{'Modify'}
+        Set-DDNPrivateAcl $item.FullName $Sid $rights
+    }
+    Assert-Protected $MarkerPath
+}
 function Assert-DDNManualPostgresSid([string]$Sid) {
     if($Sid -cnotmatch '^S-1-5-21-(?:[0-9]+-){3}[1-9][0-9]*$' -or
        [Security.Principal.SecurityIdentifier]::new($Sid).Value -cne $Sid){
@@ -155,12 +162,16 @@ try {
     $ports=@($settings.postgres,$settings.http,$settings.https)
     if(@($ports | Select-Object -Unique).Count -ne 3){Stop-DDNInstall 'DDN_PORTS'}
     foreach($port in $ports){if($port -isnot [int] -and $port -isnot [long]){Stop-DDNInstall 'DDN_PORTS'};if($port -lt 1024 -or $port -gt 65535 -or $port -in @(5432,8000,55432,8765,8443,8480)){Stop-DDNInstall 'DDN_PORTS'}}
+    $data=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'DDNWMS-Ensaio'
+    $pgdata=Join-Path $data 'postgres'
+    $markerPath=Join-Path $pgdata 'DDN_CLUSTER.json'
     $registry=Join-Path $Root 'DDN_SERVICES.json'
     if(Test-Path -LiteralPath $registry){
         if($approvalOnly){Stop-DDNInstall 'DDN_ALREADY_REGISTERED'}
         $old=Read-DDNJson $registry
         if($old.ports.database -cne $settings.database){Stop-DDNInstall 'DDN_EXISTING_DATABASE_CHANGED'}
         if($old.settingsHash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $settingsPath).Hash){Stop-DDNInstall 'DDN_EXISTING_SETTINGS_CHANGED'}
+        if($old.files.PSObject.Properties[$markerPath]){Assert-Protected $markerPath}
         foreach($entry in $old.files.PSObject.Properties){if((Get-FileHash -Algorithm SHA256 -LiteralPath $entry.Name).Hash -ne $entry.Value){Stop-DDNInstall 'DDN_EXISTING_FILES_CHANGED'}}
         & (Join-Path $PSScriptRoot 'gestao.ps1') -Action Status -Configuration $registry
         if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_EXISTING_MISMATCH'}
@@ -203,8 +214,6 @@ try {
     foreach($file in @('components/postgres/bin/postgres.exe','components/postgres/bin/pg_ctl.exe')){if(-not $approval.files.PSObject.Properties[$file]){Stop-DDNInstall 'DDN_PG_HASH_MISSING'}}
     & $python -I -B (Join-Path $PSScriptRoot 'postgres_preflight.py') --root $Root --check-only
     if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_PG_PREREQUISITE'}
-    $data=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'DDNWMS-Ensaio'
-    $pgdata=Join-Path $data 'postgres'
     if($approvalOnly){
         Assert-DDNManualAcl $data $ManualPostgresSid -SharedRoot $true
         Assert-DDNManualAcl $pgdata $ManualPostgresSid
@@ -214,7 +223,7 @@ try {
     }
     $pidPath=Join-Path $pgdata 'postmaster.pid'
     if(-not $approvalOnly -and (Test-Path -LiteralPath $pidPath)){Stop-DDNInstall 'DDN_CLUSTER_MUST_BE_STOPPED'}
-    $markerPath=Join-Path $pgdata 'DDN_CLUSTER.json';Assert-Protected $markerPath
+    Assert-Protected $markerPath
     $marker=Read-DDNJson $markerPath
     if($marker.mode -ne 'homologacao' -or $marker.database -cne $settings.database -or $marker.port -ne $settings.postgres -or $marker.system_identifier -notmatch '^[0-9]+$'){Stop-DDNInstall 'DDN_CLUSTER_PROOF'}
     if(Get-ChildItem -LiteralPath $pgdata -Recurse -Force | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){Stop-DDNInstall 'DDN_CLUSTER_REPARSE'}
@@ -348,7 +357,7 @@ try {
         Set-Acl -LiteralPath $shared -AclObject $acl
     }
     # Data isolation is distinct from code. Never grant WMS access to cluster files.
-    foreach($path in @((Get-Item -LiteralPath $pgdata)) + @(Get-ChildItem -LiteralPath $pgdata -Recurse -Force)){Set-DDNPrivateAcl $path.FullName $entries[0].sid 'Modify'}
+    Set-DDNPostgresDataAcl $pgdata $markerPath $entries[0].sid
     Set-DDNPrivateAcl $tls $entries[2].sid 'ReadAndExecute'
     foreach($file in @('server.crt','server.key')){Set-DDNPrivateAcl (Join-Path $tls $file) $entries[2].sid 'Read'}
     if($crl){

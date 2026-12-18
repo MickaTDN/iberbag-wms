@@ -634,6 +634,7 @@ REQUIRED_WINDOWS.update({
     'test_ddn_management.test_manual_restore_requires_exact_postmaster_identity',
     'test_ddn_management.test_restored_scm_requires_clean_shutdown_and_definitive_acl',
     'test_ddn_management.test_crl_rotation_keeps_acl_and_recovers_partial_pair',
+    'test_ddn_management.test_scm_postgres_cluster_marker_is_read_only',
 })
 
 if __name__=='__main__':main()

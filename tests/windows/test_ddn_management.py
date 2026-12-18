@@ -33,6 +33,43 @@ def load_ps_functions(script, *names):
     )
 
 
+def test_scm_postgres_cluster_marker_is_read_only(tmp_path):
+    cluster = tmp_path/'postgres'
+    cluster.mkdir()
+    marker = cluster/'DDN_CLUSTER.json'
+    marker.write_bytes(b'{"mode":"homologacao"}')
+    (cluster/'PG_VERSION').write_bytes(b'17')
+    code = load_ps_functions('provisionar_servicos.ps1', 'Set-DDNPostgresDataAcl')
+    code += load_ps_functions('gestao.ps1', 'Assert-Protected')
+    code += '. '+quote(ROOT/'windows/segredo_servico.ps1')+';'
+    code += '$cluster='+quote(cluster)+';$marker='+quote(marker)+';'
+    code += r'''
+$postgres='S-1-5-21-120-340-560-1001'
+$original=(Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
+Set-DDNPostgresDataAcl $cluster $marker $postgres
+$rights=[Security.AccessControl.FileSystemRights]
+foreach($path in @($cluster,$marker,(Join-Path $cluster 'PG_VERSION'))){
+    $acl=Get-Acl -LiteralPath $path
+    $rules=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) |
+        Where-Object { $_.IdentityReference.Value -eq $postgres })
+    $expected=if($path -eq $marker){$rights::Read}else{$rights::Modify}
+    if(-not $acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or
+       $rules[0].AccessControlType -ne 'Allow' -or
+       $rules[0].FileSystemRights -ne ($expected -bor $rights::Synchronize)){
+        throw 'Unexpected PostgreSQL data ACL'
+    }
+    if($path -eq $cluster -and ($rules[0].FileSystemRights -band $rights::DeleteSubdirectoriesAndFiles)){
+        throw 'PostgreSQL can delete the marker via its parent'
+    }
+}
+if((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $original){
+    throw 'Unexpected cluster marker change'
+}
+'''
+    result = run_ps(code)
+    assert result.returncode == 0, result
+
+
 def test_crl_rotation_keeps_acl_and_recovers_partial_pair(tmp_path):
     root = tmp_path/'release'
     tls = tmp_path/'tls'

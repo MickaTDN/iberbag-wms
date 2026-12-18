@@ -368,7 +368,8 @@ a partir do ZIP extraído, numa sessão Windows PowerShell elevada. A renovaçã
 usa a identidade SCM existente e a publicação dinâmica do ficheiro pelo Caddy.
 
 1. Na estação privada da CA, usar a mesma CA e o registo original de revogações.
-   Conferir os números de série, datas e motivos face à CRL anterior. Usar uma
+   Conferir os mesmos números de série, datas e motivos da CRL anterior.
+   Esta renovação exige que as revogações sejam iguais também após rollback. Usar uma
    CRL completa, direta e assinada com a CA existente. A data de emissão e a
    data de próxima atualização avançam. Quando já existe número de CRL, este
    também avança. A chave cifrada fica nessa estação, e a senha só é introduzida

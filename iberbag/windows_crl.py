@@ -58,13 +58,14 @@ def verify_renewal(certificate, issuer, previous_der, renewed_der, path, *, roll
     if renewed.last_update_utc <= previous.last_update_utc or renewed.next_update_utc <= previous.next_update_utc:
         raise ValueError('CRL renewal must advance both dates')
     revoked = {entry.serial_number: entry for entry in renewed}
-    if len(revoked) != len(renewed) or any(
+    if len(revoked) != len(renewed) or len(revoked) != len(previous) or any(
         entry.serial_number not in revoked
         or entry.revocation_date_utc != revoked[entry.serial_number].revocation_date_utc
-        or list(entry.extensions) != list(revoked[entry.serial_number].extensions)
+        or {ext.oid: ext for ext in entry.extensions}
+        != {ext.oid: ext for ext in revoked[entry.serial_number].extensions}
         for entry in previous
     ):
-        raise ValueError('Existing revocations must be preserved')
+        raise ValueError('Renewal and rollback require identical revocations')
     try:
         old_number = previous.extensions.get_extension_for_class(x509.CRLNumber).value.crl_number
     except x509.ExtensionNotFound:

@@ -63,8 +63,10 @@ def test_local_crl_validates_issuer_cdp_expiry_and_revocation():
     verify_renewal(leaf_pem, ca_pem, previous, renewed, path, now=after_expiry)
     with pytest.raises(ValueError, match='refused'):
         verify_renewal(leaf_pem, ca_pem, previous, renewed, path, now=after_expiry, rollback=True)
+    additional = x509.RevokedCertificateBuilder().serial_number(31).revocation_date(now).build()
     for overrides, message in (
         ({'entries': ()}, 'revocations'),
+        ({'entries': (entry, additional)}, 'revocations'),
         ({'entries': (entry, revoked)}, 'refused'),
         ({'key': leaf_key}, 'refused'),
         ({'number': 5}, 'number'),

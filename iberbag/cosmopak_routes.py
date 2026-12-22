@@ -40,6 +40,7 @@ def opening_stock_preview(request: Request, data: dict=Depends(named_upload_form
     if not physical_locations.common_catalogue_enabled(db):
         cosmos = {}
     cosmopak_opening.reconcile_positions(report, cosmos)
+    cosmopak_opening.suggest_boxes(db, report)
     return render(request, 'cosmopak_opening_stock.html', context(
         request, user, sess, key=secrets.token_hex(16), report=report))
 

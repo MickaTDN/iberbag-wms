@@ -1,9 +1,13 @@
 """Read-only reconciliation of the approved Cosmopak STOCK layout."""
-from collections import Counter
+from collections import Counter, defaultdict
+import re
+
+from sqlalchemy import select
 
 from .cosmopak_excel import integer, key
 from .cosmopak_packing_excel import analyze_sheet
 from .physical_locations import physical_code
+from .database import CosmoPallet, CosmoReception, CosmoState
 
 
 HEADER = ('artigo', 'lote', 'quantidadedecaixas', 'quantidadepaletes', 'localizacao')
@@ -20,13 +24,20 @@ def preview(content):
     rows = []
     issues = []
     positions = Counter()
+    units = []
     pallets = 0
 
     def issue(row, code, message):
         issues.append(dict(row=row, code=code, message=message))
 
-    def is_location(place):
-        return isinstance(place, str) and physical_code(place) is not None and place == place.strip()
+    def place_kind(place):
+        if not isinstance(place, str):
+            return None
+        if re.fullmatch(r'[A-Z][1-9][0-9]{2}', place.upper()):
+            return 'slot'
+        if re.fullmatch(r'[A-Z][1-9]', place.upper()):
+            return 'floor'
+        return None
 
     for row in sheet['rows']:
         number, cells = row['row'], row['cells']
@@ -54,9 +65,9 @@ def preview(content):
             pallets += count
         if pallets > 2000:
             raise ValueError('A pré-visualização excede 2000 paletes.')
-        if boxes in (None, ''):
+        incomplete = boxes not in (None, '')
+        if not incomplete:
             boxes = None
-            issue(number, 'BOXES_REQUIRED', 'Conferir as caixas por palete com a fonte aprovada.')
         else:
             try:
                 boxes = integer(sheet['numeric_literals'].get(f'C{number}', boxes))
@@ -67,19 +78,30 @@ def preview(content):
         # Retain exactly the reported positions. A grouped code or a missing
         # slot must never create a second pallet at the same physical address.
         places = [place for place in places if place not in (None, '')]
-        if len(places) != count or any(not is_location(place) for place in places):
-            issue(number, 'POSITIONS', 'Conferir uma posição física válida por palete.')
-        valid_places = [place for place in places if is_location(place)]
+        valid_places = [place for place in places if place_kind(place) == 'slot']
+        shared_hint = places[0] if len(places) == 1 and place_kind(places[0]) == 'floor' else None
+        if any(place_kind(place) is None for place in places) or (
+            not shared_hint and len(places) != count
+        ):
+            issue(number, 'POSITIONS', 'Conferir as posições das paletes. O número de localizações difere ou há um código inválido.')
+        if any(place_kind(place) == 'floor' for place in places):
+            issue(number, 'RACK_FLOOR', 'Confirmar as posições individuais no corredor e andar indicados.')
         positions.update(map(physical_code, valid_places))
+        if count:
+            for ordinal in range(1, count+1):
+                original = shared_hint or (places[ordinal-1] if len(places) == count else None)
+                units.append(dict(row=number, ordinal=ordinal, article=article, lot=lot, boxes=boxes,
+                                  incomplete=incomplete, source_location=original,
+                                  slot=original if place_kind(original) == 'slot' else None))
         rows.append(dict(row=number, article=article, lot=lot, boxes=boxes, pallets=count,
-                         places=places, valid_places=valid_places))
+                         incomplete=incomplete, places=places, valid_places=valid_places))
 
     if not rows:
         raise ValueError('A folha STOCK não tem linhas de stock utilizáveis.')
     for row in rows:
         if any(positions[physical_code(place)] > 1 for place in row['valid_places']):
             issue(row['row'], 'DUPLICATE_POSITION', 'A posição repete-se na folha STOCK.')
-    return dict(sha256=sheet['sha256'], rows=rows, issues=issues, pallets=pallets)
+    return dict(sha256=sheet['sha256'], rows=rows, issues=issues, pallets=pallets, units=units)
 
 
 def reconcile_positions(report, occupancy):
@@ -90,4 +112,24 @@ def reconcile_positions(report, occupancy):
             if not state or state['state'] != 'free':
                 report['issues'].append(dict(row=row['row'], code='CATALOGUE_CONFLICT',
                                              message=f'{place}: posição indisponível no catálogo físico comum.'))
+    return report
+
+def suggest_boxes(db, report):
+    """The confirmed reception ledger already retains article, lot, type and boxes."""
+    articles = {r['article'] for r in report['units'] if isinstance(r['article'], str)}
+    if not articles:
+        return report
+    recent = db.execute(select(
+        CosmoPallet.article, CosmoPallet.lot, CosmoPallet.incomplete, CosmoState.actual_boxes,
+        CosmoReception.id, CosmoReception.guide,
+    ).join(CosmoState, CosmoState.pallet_id == CosmoPallet.id)
+      .join(CosmoReception, CosmoReception.id == CosmoPallet.reception_id)
+      .where(CosmoReception.status == 'approved', CosmoState.actual_boxes.is_not(None),
+             CosmoState.status.in_(('approved', 'shipped')), CosmoPallet.article.in_(articles))
+      .distinct().order_by(CosmoReception.id.desc()).limit(2000))
+    evidence = defaultdict(list)
+    for article, lot, incomplete, boxes, reception, guide in recent:
+        evidence[article, incomplete].append(dict(lot=lot, boxes=boxes, reception=reception, guide=guide))
+    for unit in report['units']:
+        unit['suggestions'] = evidence.get((unit['article'], unit['incomplete']), [])[:25] if unit['boxes'] is None else []
     return report

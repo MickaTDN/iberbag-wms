@@ -125,7 +125,7 @@ def read_data(connection):
     old_receipts = ('receipt_lines' in missing or 'received_stacked' not in {
         c['name'] for c in inspector.get_columns('receipt_lines')
     })
-    commercial_revisions = {'ddn_0024', REVISION}  # ddn_0025 only replaces a function.
+    commercial_revisions = {'ddn_0024', 'ddn_0025', REVISION}  # Later revisions change SQL guards, not the table shape.
     if old_commercial:
         commercial_revisions = {'ddn_0022'}
     elif old_receipts:

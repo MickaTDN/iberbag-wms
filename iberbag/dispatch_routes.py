@@ -71,8 +71,8 @@ def save(request: Request, data: dict = Depends(receiving_form), db: Session = D
     user, sess = form_actor(request, db, data)
     channel = data.get('channel')
     rows = [(data.get(f'lote_{i}', ''), data.get(f'quantidade_{i}', ''),
-             data.get(f'destination_{i}', ''), data.get(f'stacked_{i}', '0')) for i in range(20)]
-    rows = [row for row in rows if row[0].strip() or row[1].strip() not in ('', '1') or row[3] != '0']
+             data.get(f'destination_{i}', ''), data.get(f'stacked_{i}', '0'), data.get(f'artigo_{i}', '')) for i in range(20)]
+    rows = [row for row in rows if row[0].strip() or row[1].strip() not in ('', '1') or row[3] != '0' or row[4].strip()]
     order = None
     try:
         if data.get('order_id'):
@@ -93,8 +93,8 @@ def save(request: Request, data: dict = Depends(receiving_form), db: Session = D
         submitted = SimpleNamespace(customer=data.get('customer'), carrier=data.get('carrier'),
                                     loading_date=data.get('loading_date'))
         return render(request, 'dispatch_form.html', context(request, user, sess,
-            order=order, lines=[SimpleNamespace(lote=l, quantidade=q, destination=d, stacked=t=='1')
-                                for l,q,d,t in rows],
+            order=order, lines=[SimpleNamespace(lote=l, quantidade=q, destination=d, stacked=t=='1', artigo=a)
+                                for l,q,d,t,a in rows],
             request_key=data.get('request_key'), lot_options=lot_options(db), commercial=submitted,
             channel=channel, destinations=destinations(db), form_error=str(error),
             submitted_version=data.get('version')), status=error.status)

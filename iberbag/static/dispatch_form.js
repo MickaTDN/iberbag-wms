@@ -20,21 +20,22 @@ function updateAvailability() {
   let available = 0;
   for (const row of rows.filter(candidate => !candidate.hidden)) {
     const lot = row.querySelector('input[list]').value.trim();
+    const article = row.querySelector('input[name^="artigo_"]')?.value.trim();
     const stock = options.get(lot);
     const quantity = Number(row.querySelector('input[type="number"]').value);
     const type = row.querySelector('input[type="checkbox"]')?.checked ? 'stacked' : 'normal';
     const key = JSON.stringify([lot, type]);
-    const demand = lot && Number.isSafeInteger(quantity) && quantity > 0 ? quantity : 0;
+    const demand = (lot || article) && Number.isSafeInteger(quantity) && quantity > 0 ? quantity : 0;
     const free = remaining.get(key) ?? Number(stock?.[type] ?? 0);
     const ready = Math.min(demand, free);
     remaining.set(key, free - ready);
     asked += demand;
     available += ready;
-    row.querySelector('.lot-article').textContent = stock?.article || '—';
-    row.querySelector('.line-available').textContent = demand && stock?.article ? ready : '—';
+    row.querySelector('.lot-article').textContent = stock?.article || article || '—';
+    row.querySelector('.line-available').textContent = demand && (stock?.article || article) ? ready : '—';
     const status = row.querySelector('.line-status');
     status.className = 'pill line-status';
-    status.textContent = demand ? 'A rever' : '—';
+    status.textContent = article && !lot ? 'A receber' : demand ? 'A rever' : '—';
     if (demand && stock?.article) {
       status.classList.add(ready === demand ? 'success' : ready ? 'warn' : 'unavailable');
       status.textContent = ready === demand ? 'Completo' : ready ? 'Parcial' : 'Sem stock';
@@ -51,6 +52,7 @@ function updateAdd() {
 for (const row of rows) {
   const quantity = row.querySelector('input[type="number"]').value;
   row.hidden = !row.querySelector('input[list]').value && !quantity
+    && !row.querySelector('input[name^="artigo_"]')?.value
     && !row.querySelector('input[type="checkbox"]')?.checked;
   row.addEventListener('input', updateAvailability);
   row.addEventListener('keydown', event => {

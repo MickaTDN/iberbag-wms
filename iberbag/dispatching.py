@@ -236,6 +236,8 @@ def review_preparation(db, actor, order_id, version, *, typed_selection=False):
     allow_shortage = iberbag_office or (bool(commercial) and not order.typed_selection)
     consumed={}
     for line in lines(db, order_id):
+        if commercial and not line.lote:
+            continue
         if resolve(db, line.lote) != line.artigo:
             raise DispatchError('A associação do lote mudou. Rever o rascunho.')
         if other_active(db, line, order_id): raise DispatchError('Existem reservas antigas para este lote; resolução administrativa necessária.')
@@ -266,6 +268,10 @@ def confirm_preparation(db, actor, order_id):
     by_line = {line.id: line for line in lines(db, order_id)}
     if not by_line:raise DispatchError('Preparação sem linhas.')
     for line in by_line.values():
+        if commercial and not line.lote:
+            if any(p.line_id == line.id for p in plan):
+                raise DispatchError('Um pedido por artigo não pode descontar stock existente.')
+            continue
         if resolve(db,line.lote) != line.artigo or other_active(db,line,order_id):
             raise DispatchError('Lote em conflito ou com reservas antigas; requer reconciliação.')
         current = fifo(db,line,allow_shortage=allow_shortage,consumed=consumed)

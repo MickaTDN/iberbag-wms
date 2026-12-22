@@ -20,6 +20,9 @@ from .warehouse_settings import (WarehouseError, add_corridor, update_corridor, 
 from .security import (verify_password, set_password, token_hash, new_session,
                        get_session, too_many_failures, log_failed_login, clear_old_attempts)
 
+from . import deployment
+
+
 @asynccontextmanager
 async def lifespan(_app):
     init_db()
@@ -121,6 +124,7 @@ def context(request, user, sess, **kwargs):
             'office_alcobre':getattr(request.state,'office_alcobre',False),
             'office_nkt':getattr(request.state,'office_nkt',False),
             'office_valmet': getattr(request.state,'office_valmet',False),
+            'production_office': deployment.OFFICE_ONLY,
             'active_context_id': getattr(request.state, 'ddn_context', 1),
             'ddn_contexts': getattr(request.state, 'ddn_contexts', []), **kwargs}
 
@@ -190,7 +194,7 @@ def valid_login_origin(request):
 @app.get('/login', response_class=HTMLResponse)
 def login_page(request: Request, db: Session = Depends(database)):
     user, sess = identity(request, db)
-    if user: return redirect('/pwa' if request.query_params.get('mobile')=='1' else '/')
+    if user: return redirect('/pwa' if not deployment.OFFICE_ONLY and request.query_params.get('mobile')=='1' else '/')
     return login_response(request)
 
 @app.post('/login')
@@ -239,7 +243,7 @@ async def login(request: Request, db: Session = Depends(database)):
     token = new_session(db, user)
     db.add(Audit(username=user.username, action='LOGIN', details='Sessão iniciada.'))
     db.commit()
-    resp = redirect('/pwa' if request.query_params.get('mobile')=='1' else '/')
+    resp = redirect('/pwa' if not deployment.OFFICE_ONLY and request.query_params.get('mobile')=='1' else '/')
     resp.delete_cookie('__Host-wms_login' if COOKIE_SECURE else 'wms_login', path='/', secure=COOKIE_SECURE, samesite='strict')
     resp.set_cookie('wms_session', token, max_age=8 * 3600, httponly=True, secure=COOKIE_SECURE, samesite='strict', path='/')
     return resp
@@ -618,25 +622,25 @@ from .valmet_import_routes import router as valmet_import_router
 app.include_router(valmet_import_router)
 
 from .nkt_routes import router as nkt_router
-app.include_router(nkt_router)
+app.include_router(nkt_router, dependencies=[Depends(deployment.require_rehearsal)])
 
 from .nkt_receiving_routes import router as nkt_receiving_router
-app.include_router(nkt_receiving_router)
+app.include_router(nkt_receiving_router, dependencies=[Depends(deployment.require_rehearsal)])
 
 from .nkt_loading_routes import router as nkt_loading_router
-app.include_router(nkt_loading_router)
+app.include_router(nkt_loading_router, dependencies=[Depends(deployment.require_rehearsal)])
 
 from .nkt_inventory_routes import router as nkt_inventory_router
-app.include_router(nkt_inventory_router)
+app.include_router(nkt_inventory_router, dependencies=[Depends(deployment.require_rehearsal)])
 
 from .alcobre_routes import router as alcobre_router
-app.include_router(alcobre_router)
+app.include_router(alcobre_router, dependencies=[Depends(deployment.require_rehearsal)])
 
 from .alcobre_dispatch_routes import router as alcobre_dispatch_router
-app.include_router(alcobre_dispatch_router)
+app.include_router(alcobre_dispatch_router, dependencies=[Depends(deployment.require_rehearsal)])
 
 from .alcobre_inventory_routes import router as alcobre_inventory_router
-app.include_router(alcobre_inventory_router)
+app.include_router(alcobre_inventory_router, dependencies=[Depends(deployment.require_rehearsal)])
 
 from .physical_routes import router as physical_router
 app.include_router(physical_router)
@@ -648,4 +652,4 @@ from .cosmopak_packing_routes import router as cosmopak_packing_router
 app.include_router(cosmopak_packing_router)
 
 from .pwa_routes import router as pwa_router
-app.include_router(pwa_router)
+app.include_router(pwa_router, dependencies=[Depends(deployment.require_rehearsal)])

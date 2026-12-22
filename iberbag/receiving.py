@@ -146,9 +146,15 @@ def save_receipt(db, actor, key, code, received_on, rows, receipt_id=None, versi
 
 
 @operation
-def confirm_receipt(db, actor, receipt_id, version):
+def confirm_receipt(db, actor, receipt_id, version, choices=None):
     record = db.scalar(select(Receipt).where(Receipt.id == receipt_id).with_for_update())
-    owned(record, actor)
+    if choices:
+        if actor.role != 'admin':
+            raise ReceivingError('Só Administrador pode selecionar uma encomenda.',403)
+        if record is None:
+            raise ReceivingError('Entrada não encontrada.',404)
+    else:
+        owned(record, actor)
     if record.version != version:
         raise ReceivingError('A revisão apresentada está desatualizada. Revê novamente os dados.')
     if record.status == 'confirmed':
@@ -173,7 +179,7 @@ def confirm_receipt(db, actor, receipt_id, version):
     record.status, record.confirmed_at = 'confirmed', now_utc()
     db.flush()
     from .commercial import allocate_incoming
-    allocate_incoming(db,actor,record)
+    allocate_incoming(db,actor,record,choices)
     db.add(Audit(username=actor.username, action='CONFIRMAR_ENTRADA', details=f'Entrada {record.id}; carga {record.code}.'))
     return record.id
 

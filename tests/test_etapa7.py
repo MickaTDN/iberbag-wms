@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from fastapi.testclient import TestClient
 from alembic import command
 from iberbag import commercial as biz,dispatching as dispatch,receiving as receipt,inventorying as inv,backup,transfer
-from iberbag.database import (Stock,Carga,DispatchOrder,DispatchLine,DispatchDocument,Receipt,ReceiptLine,ReceiptDocument,
+from iberbag.database import (Stock,Carga,DispatchOrder,DispatchLine,DispatchPick,DispatchDocument,Receipt,ReceiptLine,ReceiptDocument,
     CustomerPending,PendingAllocation,AllocationCollection,CommercialPreparation,MercadonaDestination,IncompleteComposition,
     Audit,LocationClock,User)
 from iberbag.migrations import config,REVISION
@@ -541,7 +541,7 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
     backup.backup(engine, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
     restored = pg_databases(restricted=True)
     assert backup.restore(restored, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
-    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0025'
+    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0026'
     with Session(engine) as db:
         assert db.get(DispatchOrder, ident).reference == 'RASCUNHO CLEVO'
         commercial = db.get(CommercialPreparation, ident)
@@ -622,3 +622,53 @@ def test_runtime_allocation_constraint_serializes_concurrent_writers(restricted_
     assert sorted(results) == [False, True]
     with Session(runtime) as db:
         assert db.scalar(select(func.sum(PendingAllocation.quantidade))) == 2
+
+
+@pytest.mark.parametrize('matches', [0, 1, 2])
+def test_article_only_pending_matches_receipt_without_existing_stock(restricted_web, matches):
+    _, owner, engine, _, accounts, _ = restricted_web
+    admin = accounts['admin'][0]
+    operator = accounts['operador'][0]
+    add_stock(owner, 'KNOWN', qty=6, lote='KNOWN')
+    article = 'ARTICLE-TO-RECEIVE'
+    with Session(engine) as db:
+        existing = db.scalar(select(Stock).where(Stock.lote == 'KNOWN'))
+        article = existing.artigo
+        original_stock = existing.quantidade
+        orders = []
+        for i in range(matches):
+            ident = biz.save_preparation(
+                db, admin, secrets.token_hex(16), f'ARTICLE-{i}', 'FICTÍCIO', 'normal',
+                [('', '2', '', '0', article)], review=True,
+            )
+            dispatch.confirm_preparation(db, admin, ident)
+            orders.append(ident)
+        assert db.scalar(select(Stock.quantidade).where(Stock.lote == 'KNOWN')) == original_stock
+        assert db.scalar(select(func.count()).select_from(DispatchPick)) == 0
+        receipt_id = receipt.save_receipt(db, operator, secrets.token_hex(16), 'ARTICLE-RECEIPT',
+                                        '2020-06-05', [(article, 'FRESH', '3')])
+        line = db.scalar(select(ReceiptLine).where(ReceiptLine.receipt_id == receipt_id))
+        if matches == 2:
+            preview = biz.incoming_plan(db, receipt_id)
+            assert [order.id for order in preview[0]['choices']] == orders
+            with pytest.raises(receipt.ReceivingError, match='Selecionar'):
+                receipt.confirm_receipt(db, operator, receipt_id, 1)
+            with pytest.raises(receipt.ReceivingError, match='Administrador'):
+                receipt.confirm_receipt(db, operator, receipt_id, 1, {line.id: orders[0]})
+            assert db.get(Receipt, receipt_id).status == 'draft'
+            assert db.get(ReceiptDocument, receipt_id) is None
+            receipt.confirm_receipt(db, admin, receipt_id, 1, {line.id: orders[-1]})
+            receipt.confirm_receipt(db, admin, receipt_id, 1, {line.id: orders[-1]})
+        else:
+            receipt.confirm_receipt(db, operator, receipt_id, 1)
+            receipt.confirm_receipt(db, operator, receipt_id, 1)
+        result = biz.allocations(db, receipt_id)
+        if matches:
+            allocation, _, demand, order, _, received, _ = result[0]
+            assert len(result) == 1
+            assert (allocation.quantidade, demand.lote, order.id, received.lote) == (2, '', orders[-1], 'FRESH')
+        else:
+            assert result == []
+        assert receipt.remaining(db, line) == (1 if matches else 3)
+        assert db.get(ReceiptDocument, receipt_id) is not None
+        assert db.scalar(select(Stock.quantidade).where(Stock.lote == 'KNOWN')) == original_stock

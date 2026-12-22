@@ -30,10 +30,26 @@ def save_preparation(db, actor, key, reference, customer, channel, rows, order_i
     if channel=='mercadona': customer='Mercadona'
     if not 1<=len(rows)<=20: raise ReceivingError('Indicar 1–20 linhas.',400)
     from .stacked import validate, enabled
-    typed = enabled(db) and any(len(r)==4 for r in rows)
-    values=[(resolve(db,required(r[0],'Lote')),required(r[0],'Lote'),quantity(r[1]),required(r[2],'Destino') if channel=='mercadona' else '',validate(db,r[3]) if len(r)==4 else False) for r in rows]
-    if len({(l,d,t) for a,l,q,d,t in values})!=len(values): raise ReceivingError('Agrupar o mesmo lote/destino numa única linha.',400)
-    payload = [reference, customer, channel, [v if len(r)==4 else v[:4] for r,v in zip(rows,values)]]
+    typed = enabled(db) and any(len(r) >= 4 for r in rows)
+    values = []
+    for row in rows:
+        lot = str(row[0] or '').strip()
+        article = str(row[4] or '').strip() if len(row) == 5 else ''
+        if article and lot:
+            raise ReceivingError('Indicar lote ou artigo sem lote na mesma linha.',400)
+        if article:
+            if not enabled(db):
+                raise ReceivingError('Pedidos por artigo são exclusivos de Iberbag/Ovar.',400)
+            article = required(article, 'Artigo')
+        else:
+            lot = required(lot, 'Lote')
+            article = resolve(db, lot)
+        stacked = validate(db, row[3]) if len(row) >= 4 else False
+        destination = required(row[2], 'Destino') if channel=='mercadona' else ''
+        values.append((article, lot, quantity(row[1]), destination, stacked))
+    if len({(a,l,d,t) for a,l,q,d,t in values})!=len(values):
+        raise ReceivingError('Agrupar o mesmo artigo/lote/destino numa única linha.',400)
+    payload = [reference, customer, channel, [v if len(r)>=4 else v[:4] for r,v in zip(rows,values)]]
     if carrier is not None or loading_date is not None:
         payload += [carrier, loading_date.isoformat() if loading_date else None]
     digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()
@@ -95,26 +111,54 @@ def pending_rows(db):
         load_only(CommercialPreparation.customer, CommercialPreparation.channel, raiseload=True)).order_by(CustomerPending.created_at,CustomerPending.id)).all()
 
 
-def incoming_plan(db,receipt_id):
-    """Read-only simulation used for review; confirmations recompute under the shared lock."""
-    demands=[]
-    for pending,line,order,info in pending_rows(db):
-        balance=pending.quantidade-satisfied(db,pending.id)
-        if balance>0: demands.append([pending,line,order,info,balance])
+def incoming_plan(db, receipt_id, choices=None, *, preview=True):
+    """Allocate exact-lot orders first. Article-only orders compete for the remainder."""
+    choices = choices or {}
+    used_choices = set()
+    demands = []
+    for pending, line, order, info in pending_rows(db):
+        balance = pending.quantidade - satisfied(db, pending.id)
+        if balance:
+            demands.append([pending, line, order, info, balance])
     from .receiving import received_pairs
     pairs = received_pairs(db, receipt_id)
-    result=[]
-    for line in db.scalars(select(ReceiptLine).where(ReceiptLine.receipt_id==receipt_id).order_by(ReceiptLine.id)):
-        left=line.quantidade
-        for item in demands:
-            pending,old,order,info,balance=item
-            if old.lote!=line.lote or old.stacked != (line.id in pairs) or not balance: continue
-            if old.artigo!=line.artigo: raise ReceivingError('Pendente com artigo/lote contraditório; reconciliação administrativa necessária.')
-            take=min(left,balance)
-            if take:
-                result.append(dict(line=line,dispatch_line=old,pending=pending,order=order,customer=info.customer,destination=old.destination,quantidade=take))
-                left-=take;item[4]-=take
-        if left:result.append(dict(line=line,pending=None,order=None,customer='',destination='',quantidade=left))
+    result = []
+    for line in db.scalars(select(ReceiptLine).where(ReceiptLine.receipt_id == receipt_id).order_by(ReceiptLine.id)):
+        left = line.quantidade
+        typed = [item for item in demands if item[1].stacked == (line.id in pairs)]
+        exact = [item for item in typed if item[1].lote == line.lote and item[4]]
+
+        def allocate(items, left):
+            for item in items:
+                pending, old, order, info, balance = item
+                if old.artigo != line.artigo:
+                    raise ReceivingError('Pendente com artigo/lote contraditório; reconciliação administrativa necessária.')
+                take = min(left, balance)
+                if take:
+                    result.append(dict(line=line, dispatch_line=old, pending=pending, order=order,
+                                       customer=info.customer, destination=old.destination, quantidade=take))
+                    left -= take
+                    item[4] -= take
+            return left
+
+        left = allocate(exact, left)
+        article = [item for item in typed if not item[1].lote and item[1].artigo == line.artigo and item[4]]
+        options = {item[2].id: item[2] for item in article}
+        if left and len(options) > 1:
+            if preview:
+                result.append(dict(line=line, choices=list(options.values()), quantidade=left))
+                continue
+            selected = choices.get(line.id)
+            if selected not in options:
+                raise ReceivingError('Selecionar administrativamente uma encomenda pendente válida para a linha recebida.')
+            used_choices.add(line.id)
+            article = [item for item in article if item[2].id == selected]
+        if left:
+            left = allocate(article, left)
+        if left:
+            result.append(dict(line=line, pending=None, order=None, customer='', destination='', quantidade=left))
+    if choices.keys() - used_choices:
+        raise ReceivingError('As encomendas disponíveis mudaram. Rever a entrada.')
     return result
 
 
@@ -129,13 +173,13 @@ def allocations(db,receipt_id=None):
     ).order_by(PendingAllocation.id)).all()
 
 
-def allocate_incoming(db,actor,receipt):
+def allocate_incoming(db,actor,receipt,choices=None):
     """Called inside reception confirmation, before commit; never creates Stock rows."""
     from .dispatching import other_active
-    for item in incoming_plan(db,receipt.id):
+    for item in incoming_plan(db,receipt.id,choices,preview=False):
         if not item['pending']:continue
         line=item['line']
-        if other_active(db,item['dispatch_line'],-1): raise ReceivingError('Reservas antigas interferem com pendentes deste lote. Resolver administrativamente antes da entrada.')
+        if item['dispatch_line'].lote and other_active(db,item['dispatch_line'],-1): raise ReceivingError('Reservas antigas interferem com pendentes deste lote. Resolver administrativamente antes da entrada.')
         db.add(PendingAllocation(pending_id=item['pending'].id,receipt_line_id=line.id,quantidade=item['quantidade'],actor=actor.username))
         db.add(Audit(username=actor.username,action='ATRIBUIR_PENDENTE',details=f'Pendente {item["pending"].id}; entrada {receipt.id}; linha {line.id}; {item["quantidade"]} paletes carregadas contabilisticamente; separadas a aguardar recolha.'))
     db.flush()

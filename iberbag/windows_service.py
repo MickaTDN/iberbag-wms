@@ -75,7 +75,7 @@ def main():
         secret = Path(profile['secret'])
         proof = (json.loads(read_secret(secret.with_name('restore.dpapi')))
                  if not production and profile.get('database') != DEFAULT_DATABASE else None)
-        url = configure(profile,base64.b64encode(read_secret(secret)).decode('ascii'),proof)
+        url = configure(profile,base64.b64encode(read_secret(secret, production=production)).decode('ascii'),proof)
         if proof is not None:
             from .pg_environment import configure_process
             configure_process(url)

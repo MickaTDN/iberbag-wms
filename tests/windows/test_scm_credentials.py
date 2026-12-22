@@ -7,7 +7,6 @@ import base64,hashlib,json,secrets,shutil,subprocess,time,uuid,urllib.request
 from pathlib import Path
 import pytest
 ROOT=Path(__file__).resolve().parents[2]
-NAMES=['DDNWMS-Test-Postgres','DDNWMS-Test-WMS','DDNWMS-Test-HTTPS']
 HASH='e139f9c1dec5c87a0f51a01668b6cc819286c26b8d26c21c6a2ac128993496c6'
 
 
@@ -37,11 +36,14 @@ def expect(code,stdin=None):
     return result.stdout
 
 
-@pytest.fixture(scope='module')
-def scm(tmp_path_factory):
+@pytest.fixture(scope='module', params=['Test', 'Prod'])
+def scm(tmp_path_factory, request):
+    prefix = f'DDNWMS-{request.param}'
+    names = [f'{prefix}-{suffix}' for suffix in ('Postgres', 'WMS', 'HTTPS')]
+    production = request.param == 'Prod'
     root=tmp_path_factory.mktemp('DDN-SCM-'+uuid.uuid4().hex)
     # Refuse to touch ANY resource already present, even if its name looks DDN.
-    expect("foreach($n in @("+','.join(quote(n) for n in NAMES)+")){if(Get-Service -Name $n -ErrorAction SilentlyContinue){exit 9}}")
+    expect("foreach($n in @("+','.join(quote(n) for n in names)+")){if(Get-Service -Name $n -ErrorAction SilentlyContinue){exit 9}}")
     url='https://github.com/winsw/winsw/releases/download/v2.13.0/WinSW.NET462.exe_Release'
     with urllib.request.urlopen(url,timeout=45) as response:binary=response.read(2*1024*1024)
     assert hashlib.sha256(binary).hexdigest()==HASH
@@ -52,10 +54,10 @@ def scm(tmp_path_factory):
     digest=hashlib.sha256(password.encode()).hexdigest()
     created=[]
     try:
-        for name in NAMES:
+        for name in names:
             exe=root/(name+'.exe');exe.write_bytes(binary)
             child=root/(name+'.py');output=root/(name+'.result');output.write_text('')
-            child.write_text("import hashlib,time,sys\nfrom pathlib import Path\nsys.path.insert(0,str(Path(__file__).parent))\nfrom credentials_native import read_secret\ntry:\n b=read_secret("+repr(str(secret))+");r='OK' if hashlib.sha256(b).hexdigest()=="+repr(digest)+" else 'BADHASH'\nexcept Exception:r='DENIED'\nPath("+repr(str(output))+").write_text(r)\ntime.sleep(120)\n",encoding='utf-8')
+            child.write_text("import hashlib,time,sys\nfrom pathlib import Path\nsys.path.insert(0,str(Path(__file__).parent))\nfrom credentials_native import read_secret\ntry:\n b=read_secret("+repr(str(secret))+", production="+repr(production)+");r='OK' if hashlib.sha256(b).hexdigest()=="+repr(digest)+" else 'BADHASH'\nexcept Exception:r='DENIED'\nPath("+repr(str(output))+").write_text(r)\ntime.sleep(120)\n",encoding='utf-8')
             xml=root/(name+'.xml')
             import xml.etree.ElementTree as ET
             tree=ET.Element('service')
@@ -68,19 +70,19 @@ def scm(tmp_path_factory):
             xml.write_bytes(ET.tostring(tree))
             expect('& '+quote(exe)+' install;exit $LASTEXITCODE')
             created.append(name)
-        setup=". "+quote(module)+";$sid=(New-Object Security.Principal.NTAccount('NT SERVICE','DDNWMS-Test-WMS')).Translate([Security.Principal.SecurityIdentifier]).Value;Set-DDNPrivateAcl "+quote(root)+" $sid ReadAndExecute;"
+        setup=". "+quote(module)+";$sid=(New-Object Security.Principal.NTAccount('NT SERVICE',"+quote(names[1])+")).Translate([Security.Principal.SecurityIdentifier]).Value;Set-DDNPrivateAcl "+quote(root)+" $sid ReadAndExecute;"
         # Root has read access for all three identities; each output/log has only its own writer.
         setup+="$acl=Get-Acl -LiteralPath "+quote(root)+";"
-        for name in (NAMES[0],NAMES[2]):
+        for name in (names[0],names[2]):
             setup+="$s=(New-Object Security.Principal.NTAccount('NT SERVICE',"+quote(name)+")).Translate([Security.Principal.SecurityIdentifier]);$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($s,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow')));"
         setup+="Set-Acl -LiteralPath "+quote(root)+" -AclObject $acl;Set-DDNPrivateAcl "+quote(secret.parent)+" $sid ReadAndExecute;"
         setup+="$p=ConvertTo-SecureString ([Console]::In.ReadLine()) -AsPlainText -Force;Save-DDNSecret "+quote(secret)+" $p $sid;"
-        for name in NAMES:
+        for name in names:
             logs=root/(name+'-logs')
             setup+="New-Item -ItemType Directory -Path "+quote(logs)+" -Force|Out-Null;$s=(New-Object Security.Principal.NTAccount('NT SERVICE',"+quote(name)+")).Translate([Security.Principal.SecurityIdentifier]).Value;Set-DDNPrivateAcl "+quote(logs)+" $s Modify;Set-DDNPrivateAcl "+quote(root/(name+'.result'))+" $s Modify;"
         expect(setup,password+'\n')
         assert password.encode() not in secret.read_bytes()
-        yield root,secret,binary
+        yield root,secret,binary,names
     finally:
         # Ownership proof before every cleanup: never stop/uninstall a foreign service.
         for name in reversed(created):
@@ -98,43 +100,44 @@ def read_result(root,name,expected):
 
 
 def test_real_virtual_services_can_decrypt_only_as_wms_and_collisions_do_not_reinstall(scm):
-    root,secret,binary=scm
-    for name in NAMES:expect('& '+quote(root/(name+'.exe'))+' start;exit $LASTEXITCODE')
-    read_result(root,NAMES[1],'OK')
-    for name in (NAMES[0],NAMES[2]):read_result(root,name,'DENIED')
-    status=expect('Get-CimInstance Win32_Service|Where-Object Name -like "DDNWMS-Test-*"|Select-Object Name,StartName,StartMode,State|ConvertTo-Json -Compress')
+    root,secret,binary,names=scm
+    for name in names:expect('& '+quote(root/(name+'.exe'))+' start;exit $LASTEXITCODE')
+    read_result(root,names[1],'OK')
+    for name in (names[0],names[2]):read_result(root,name,'DENIED')
+    query = "Get-CimInstance Win32_Service|Where-Object Name -in @("+','.join(map(quote,names))+")|Select-Object Name,StartName,StartMode,State|ConvertTo-Json -Compress"
+    status=expect(query)
     rows=json.loads(status)
-    assert {r['Name'] for r in rows}==set(NAMES)
+    assert {r['Name'] for r in rows}==set(names)
     assert all(r['StartName']=='NT SERVICE\\'+r['Name'] and r['StartMode']=='Auto' and r['State']=='Running' for r in rows)
     # Kill only the Python child proven to belong to this WMS wrapper. SCM recovery
     # must restart without any interactive credential entry; never kill by image name.
-    (root/(NAMES[1]+'.result')).write_text('')
-    code="$s=Get-CimInstance Win32_Service -Filter \"Name='DDNWMS-Test-WMS'\";$p=@(Get-CimInstance Win32_Process -Filter (\"ParentProcessId=\"+$s.ProcessId));if($p.Count -ne 1 -or $p[0].ExecutablePath -cne "+quote(__import__('sys').executable)+"){exit 3};Stop-Process -Id $p[0].ProcessId -Force"
-    expect(code);read_result(root,NAMES[1],'OK')
+    (root/(names[1]+'.result')).write_text('')
+    code="$s=Get-CimInstance Win32_Service -Filter \"Name='"+names[1]+"'\";$p=@(Get-CimInstance Win32_Process -Filter (\"ParentProcessId=\"+$s.ProcessId));if($p.Count -ne 1 -or $p[0].ExecutablePath -cne "+quote(__import__('sys').executable)+"){exit 3};Stop-Process -Id $p[0].ProcessId -Force"
+    expect(code);read_result(root,names[1],'OK')
     # The official host also refuses a repeated install; no account or image changes.
-    assert ps('& '+quote(root/(NAMES[1]+'.exe'))+' install;exit $LASTEXITCODE').returncode!=0
-    assert json.loads(expect('Get-CimInstance Win32_Service|Where-Object Name -like "DDNWMS-Test-*"|Select-Object Name,StartName,StartMode,State|ConvertTo-Json -Compress'))==rows
+    assert ps('& '+quote(root/(names[1]+'.exe'))+' install;exit $LASTEXITCODE').returncode!=0
+    assert json.loads(expect(query))==rows
 
 
 def test_real_service_refuses_cipher_tampering_and_permissive_acl_without_new_secret(scm):
-    root,secret,_=scm;original=secret.read_bytes();exe=root/(NAMES[1]+'.exe')
+    root,secret,_,names=scm;original=secret.read_bytes();exe=root/(names[1]+'.exe')
     damaged=bytearray(original);damaged[-1]^=1;secret.write_bytes(damaged)
-    (root/(NAMES[1]+'.result')).write_text('')
-    expect('& '+quote(exe)+' restart;exit $LASTEXITCODE');read_result(root,NAMES[1],'DENIED')
+    (root/(names[1]+'.result')).write_text('')
+    expect('& '+quote(exe)+' restart;exit $LASTEXITCODE');read_result(root,names[1],'DENIED')
     secret.write_bytes(original)
     # A hardlink cannot be used to move a credential outside its private path.
     link=root/'credential-link.dpapi';__import__('os').link(secret,link)
-    (root/(NAMES[1]+'.result')).write_text('')
-    expect('& '+quote(exe)+' restart;exit $LASTEXITCODE');read_result(root,NAMES[1],'DENIED')
+    (root/(names[1]+'.result')).write_text('')
+    expect('& '+quote(exe)+' restart;exit $LASTEXITCODE');read_result(root,names[1],'DENIED')
     link.unlink()
     # Even the correct service is forbidden from starting with credential write rights.
-    expect('. '+quote(root/'segredo_servico.ps1')+";$s=(New-Object Security.Principal.NTAccount('NT SERVICE','DDNWMS-Test-WMS')).Translate([Security.Principal.SecurityIdentifier]).Value;Set-DDNPrivateAcl "+quote(secret)+' $s Modify')
-    (root/(NAMES[1]+'.result')).write_text('')
-    expect('& '+quote(exe)+' restart;exit $LASTEXITCODE');read_result(root,NAMES[1],'DENIED')
+    expect('. '+quote(root/'segredo_servico.ps1')+";$s=(New-Object Security.Principal.NTAccount('NT SERVICE',"+quote(names[1])+")).Translate([Security.Principal.SecurityIdentifier]).Value;Set-DDNPrivateAcl "+quote(secret)+' $s Modify')
+    (root/(names[1]+'.result')).write_text('')
+    expect('& '+quote(exe)+' restart;exit $LASTEXITCODE');read_result(root,names[1],'DENIED')
     expect("icacls "+quote(secret)+" /grant '*S-1-1-0:(R)'|Out-Null;if($LASTEXITCODE){exit 1}")
-    (root/(NAMES[1]+'.result')).write_text('')
-    expect('& '+quote(exe)+' restart;exit $LASTEXITCODE');read_result(root,NAMES[1],'DENIED')
-    expect('. '+quote(root/'segredo_servico.ps1')+";$s=(New-Object Security.Principal.NTAccount('NT SERVICE','DDNWMS-Test-WMS')).Translate([Security.Principal.SecurityIdentifier]).Value;Set-DDNPrivateAcl "+quote(secret)+' $s Read')
-    (root/(NAMES[1]+'.result')).write_text('')
-    expect('& '+quote(exe)+' restart;exit $LASTEXITCODE');read_result(root,NAMES[1],'OK')
+    (root/(names[1]+'.result')).write_text('')
+    expect('& '+quote(exe)+' restart;exit $LASTEXITCODE');read_result(root,names[1],'DENIED')
+    expect('. '+quote(root/'segredo_servico.ps1')+";$s=(New-Object Security.Principal.NTAccount('NT SERVICE',"+quote(names[1])+")).Translate([Security.Principal.SecurityIdentifier]).Value;Set-DDNPrivateAcl "+quote(secret)+' $s Read')
+    (root/(names[1]+'.result')).write_text('')
+    expect('& '+quote(exe)+' restart;exit $LASTEXITCODE');read_result(root,names[1],'OK')
     assert secret.read_bytes()==original

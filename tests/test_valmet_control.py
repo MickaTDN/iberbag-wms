@@ -17,7 +17,7 @@ from test_receiving import warehouse
 from test_transfer import pg_databases,docker_client
 from test_ddn_contexts import scoped
 from test_security_regressions import restricted_web
-from test_valmet_shipping import prepare,send,physical
+from test_valmet_shipping import prepare,send,physical,assert_valmet_pdf_header
 from conftest import BACKUP_PASSWORD
 
 def positions(engine):
@@ -247,10 +247,13 @@ def test_control_pdfs_keep_headers_unknowns_versions_and_physical_counts_on_sqli
     from iberbag.valmet_control_pdf import render_pdf
     snapshot=dict(status='draft',actor='FICTÍCIO',rows=[dict(target=dict(kind='rolos',number='TEST',local='A2',physical=1,materials={'A':2,'B':3}),count=None,decisions=[])])
     pdf=PdfReader(BytesIO(render_pdf(1,1,'count',snapshot,datetime(2027,1,2))))
-    text0=pdf.pages[0].extract_text();assert text0.splitlines()[:2]==['Valmet','02/01/2027'] and 'Nãocontado' in ''.join(text0.split())
+    assert_valmet_pdf_header(pdf.pages[0])
+    text0=pdf.pages[0].extract_text();assert 'Nãocontado' in ''.join(text0.split())
     snapshot['rows'][0]['target']['materials']={f'LOTE-{i:03d}-'+('F'*70):None for i in range(100)}
     long=PdfReader(BytesIO(render_pdf(1,1,'differences',snapshot,datetime(2027,1,2))))
-    assert len(long.pages)>1 and all(page.extract_text().splitlines()[:2]==['Valmet','02/01/2027'] for page in long.pages)
+    assert len(long.pages)>1
+    for page in long.pages:
+        assert_valmet_pdf_header(page)
 
 @pytest.mark.parametrize('function,args',[(c.create_inventory,('key','complete')),(c.save_count,(1,1,'key','P:1','count')),(c.submit,(1,1)),(c.save_transfer,('key',1,'Chão',1,'L','Motivo','Prova')),(c.save_adjustment,('key',1,'Chão',1,{},'Motivo','Prova')),(c.confirm,(1,1)),(c.decide,(1,1,1,'key','approve','Motivo','Prova')),(c.close_inventory,(1,1)),(c.issue_document,(1,1,'count'))])
 def test_control_sqlite_rejects_all_operational_commands(function,args):

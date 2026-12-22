@@ -145,6 +145,17 @@ def check_installation_host(root=ROOT):
         raise ValueError('Este ensaio exige as portas DDN 55433, 8100 e 8447.')
 
 
+def check_production_host(manifest_sha256, root=ROOT):
+    if (PACKAGE_CHANNEL != 'windows11' or platform.system() != 'Windows'
+            or sys.getwindowsversion().product_type != 1
+            or sys.getwindowsversion().build < 22000 or sys.version_info[:2] != (3, 12)
+            or not native_x64()):
+        raise ValueError('Produção exige Windows 11 cliente e Python 3.12 nativos x64.')
+    if not isinstance(manifest_sha256, str) or not re.fullmatch('[a-f0-9]{64}', manifest_sha256):
+        raise ValueError('A aprovação independente do manifesto é obrigatória.')
+    verify_bundle(root, approved_manifest_sha256=manifest_sha256)
+
+
 def install(root=ROOT):
     check_installation_host(root)
     # Refuse arbitrary directories/previous environments; never repair by deleting.
@@ -232,6 +243,13 @@ def run_menu(root=ROOT):
 
 
 def main():
+    if sys.argv[1:2] == ['--check-production-host'] and len(sys.argv) == 3:
+        try:
+            check_production_host(sys.argv[2])
+        except (ValueError, OSError):
+            print('Sistema ou manifesto não autorizado para produção.')
+            return 1
+        return 0
     if sys.argv[1:] == ['--check-installation-host']:
         try:
             check_installation_host()

@@ -73,6 +73,27 @@ def test_alcobre_pdf_ambiguous_layouts_duplicates_and_malformed_never_automatic(
     for invalid in [b'not a PDF',b'%PDF-'+b'x'*(5*1024*1024)]:
         with pytest.raises(ValueError):alcobre_pdf.analyze(invalid)
 
+def test_alcobre_pdf_zlib_limit_is_scoped_and_enforced(monkeypatch):
+    import zlib
+    from pypdf import get_configuration
+    from pypdf.errors import LimitReachedError
+    from pypdf.filters import decompress
+
+    before = get_configuration()
+    limit = 4*1024*1024
+
+    def probe(content):
+        assert get_configuration().zlib_maximum_output_length == limit
+        assert decompress(zlib.compress(b'ordinary synthetic text')) == b'ordinary synthetic text'
+        with pytest.raises(LimitReachedError):
+            decompress(zlib.compress(b' '*(limit+1)))
+        raise ValueError('synthetic parser failure')
+
+    monkeypatch.setattr(alcobre_pdf, '_extract_configured', probe)
+    with pytest.raises(ValueError, match='synthetic parser failure'):
+        alcobre_pdf._extract(b'%PDF-synthetic')
+    assert get_configuration() == before
+
 def test_alcobre_pdf_admission_limit_blocks_without_starting_another_parser(monkeypatch):
     def forbidden(content):raise AssertionError('No extra worker may start at capacity')
     monkeypatch.setattr(alcobre_pdf,'_analyze_worker',forbidden)

@@ -5,7 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from .app import app, database, identity, unauthorized, forbidden, form_body, valid_csrf, context, render, redirect, COOKIE_SECURE
 from .database import Client, Warehouse, StorageContext, Location, Stock, Audit
-from . import contexts
+from . import contexts, deployment
 
 @app.post('/context')
 async def select_context(request: Request, db: Session=Depends(database)):
@@ -26,12 +26,17 @@ def clients_page(request: Request, db: Session=Depends(database)):
     user,sess = identity(request,db)
     if unauthorized(user,True): return forbidden(request,user,sess)
     from .physical_locations import physical_statuses
+    owners = select(Client).order_by(Client.name)
+    warehouses = select(Warehouse).order_by(Warehouse.name)
+    if deployment.OFFICE_ONLY:
+        owners = owners.where(Client.id.in_(deployment.OFFICE_OWNER_IDS))
+        warehouses = warehouses.where(Warehouse.id == deployment.OVAR_ID)
     return render(request,'clients.html',context(request,user,sess,shared_codes=physical_statuses(db),
-        owners=db.scalars(select(Client).order_by(Client.name)).all(),
-        warehouses=db.scalars(select(Warehouse).order_by(Warehouse.name)).all(),
+        owners=db.scalars(owners).all(),
+        warehouses=db.scalars(warehouses).all(),
         locations=db.scalars(select(Location).order_by(Location.codigo)).all()))
 
-@app.post('/settings/clients')
+@app.post('/settings/clients', dependencies=[Depends(deployment.require_rehearsal)])
 async def client_create(request: Request, db: Session=Depends(database)):
     user,sess=identity(request,db,require_admin=True); form=await form_body(request)
     if unauthorized(user,True) or not valid_csrf(form,sess): return forbidden(request,user,sess)
@@ -45,6 +50,8 @@ async def client_create(request: Request, db: Session=Depends(database)):
 async def client_edit(ident: int, request: Request, db: Session=Depends(database)):
     user,sess=identity(request,db,require_admin=True); form=await form_body(request)
     if unauthorized(user,True) or not valid_csrf(form,sess): return forbidden(request,user,sess)
+    if deployment.OFFICE_ONLY and ident not in deployment.OFFICE_OWNER_IDS:
+        raise HTTPException(404,'Cliente inexistente.')
     owner=db.get(Client,ident)
     if not owner: raise HTTPException(404,'Cliente inexistente.')
     try:
@@ -56,7 +63,7 @@ async def client_edit(ident: int, request: Request, db: Session=Depends(database
         db.rollback(); raise HTTPException(409,'Nome inválido ou já existente.') from error
     return redirect('/settings/clients')
 
-@app.post('/settings/warehouses')
+@app.post('/settings/warehouses', dependencies=[Depends(deployment.require_rehearsal)])
 async def warehouse_create(request: Request, db: Session=Depends(database)):
     user,sess=identity(request,db,require_admin=True); form=await form_body(request)
     if unauthorized(user,True) or not valid_csrf(form,sess): return forbidden(request,user,sess)
@@ -68,7 +75,7 @@ async def warehouse_create(request: Request, db: Session=Depends(database)):
         db.rollback(); raise HTTPException(409,'Nome inválido ou já existente.') from error
     return redirect('/settings/clients')
 
-@app.post('/settings/contexts')
+@app.post('/settings/contexts', dependencies=[Depends(deployment.require_rehearsal)])
 async def context_create(request: Request, db: Session=Depends(database)):
     user,sess=identity(request,db,require_admin=True); form=await form_body(request)
     if unauthorized(user,True) or not valid_csrf(form,sess): return forbidden(request,user,sess)

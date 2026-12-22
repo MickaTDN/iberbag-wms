@@ -1,5 +1,6 @@
 """Global administration and explicit stock-owner/warehouse/area boundaries."""
 from sqlalchemy import select, text
+from . import deployment
 from .database import Client, Warehouse, StorageContext, Location, Audit, User, context_id, ValmetOwner, NktOwner, AlcobreOwner, AlcobreZone
 
 WAREHOUSES = ((1, 'Ovar'), (2, 'Escapães'))
@@ -27,9 +28,10 @@ def seed_contexts(db):
 
 
 def available(db):
-    return db.execute(select(StorageContext, Client, Warehouse).join(Client).join(Warehouse).where(
+    rows = db.execute(select(StorageContext, Client, Warehouse).join(Client).join(Warehouse).where(
         StorageContext.active.is_(True), Client.active.is_(True), Warehouse.active.is_(True))
         .order_by(Warehouse.name, Client.name)).all()
+    return [row for row in rows if deployment.context_allowed(row[0])]
 
 
 def require_context(db, ident=None, operational=False):
@@ -37,7 +39,7 @@ def require_context(db, ident=None, operational=False):
     row = db.execute(select(StorageContext, Client, Warehouse).join(Client).join(Warehouse).where(
         StorageContext.id == ident, StorageContext.active.is_(True),
         Client.active.is_(True), Warehouse.active.is_(True))).first()
-    if row is None:
+    if row is None or not deployment.context_allowed(row[0]):
         raise ValueError('Contexto cliente/armazém inexistente ou inativo.')
     from .database import ValmetOwner
     from .alcobre import enabled_if_present as alcobre_enabled

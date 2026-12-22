@@ -80,3 +80,19 @@ Iberbag/Valmet/Cosmopak, recuperação e reinício SCM. Validar o perfil de
 escritório, as secções administrativas e as tentativas de acesso aos contextos
 adiados. Homologar a carga de abertura de cada módulo e o catálogo físico
 partilhado antes de movimentar stock.
+
+## Bloqueios registados na candidata
+
+- O empacotamento Windows de ambos os canais está bloqueado por
+  [GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h).
+  O WinSW fixado inclui YamlDotNet 8.1.2. A versão oficial WinSW 2.15.0,
+  consultada nesta avaliação, ainda fixa a mesma dependência. É preciso
+  aprovar e ensaiar um host com a correção antes de gerar o ZIP.
+- A auditoria Python assinala pypdf 6.21.4
+  ([GHSA-vxwm-8m4v-3m2w](https://github.com/advisories/GHSA-vxwm-8m4v-3m2w)).
+  A correção em revisão autónoma precisa de aprovação e regressões na
+  candidata. Manter a validação de limites PDF de Alcobre.
+- A carga inicial Cosmopak exige uma amostra anonimizada com identificação
+  por palete e mapeamento de caixas e posições. O circuito Iberbag de
+  contentores por medidas exige os critérios operacionais aprovados para
+  entrada e saída das paletes completas, incompletas e mistas.

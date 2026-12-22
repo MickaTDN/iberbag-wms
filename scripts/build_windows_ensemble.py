@@ -30,7 +30,7 @@ def build(wheels, output, components=None, *, channel=WIN11):
                         'requirements-prod.lock', 'windows/assistente.py', 'windows/import_postgres.py', 'windows/postgres_preflight.py', 'windows/service_bootstrap.py', 'windows/components.lock.json', 'windows/WinSW-LICENSE.txt', 'windows/THIRD_PARTY_NOTICES.txt', 'windows/segredo_servico.ps1', 'windows/provisionar_servicos.ps1', 'windows/INSTALAR_DDN_ENSAIO.bat', 'windows/GESTAO_DDN.bat', 'windows/gestao.ps1', 'windows/renovar_crl.ps1', 'windows/gestao_launcher.ps1', 'windows/atalho_assistente.ps1',
                         'docs/DDN_PROVISIONAMENTO_ASSISTIDO.md', 'docs/SCM_E_CREDENCIAIS_WINDOWS.md', 'docs/HOMOLOGACAO_VM_CURTA.md',
                         'docs/INSTALADOR_DDN_ENSAIO.md', 'docs/INSTALACAO_WINDOWS.md', 'docs/PWA_OPERADORES.md',
-                        'docs/HOMOLOGACAO_IBERBAG_COSMOPAK.md')):
+                        'docs/HOMOLOGACAO_IBERBAG_COSMOPAK.md', 'docs/COSMOPAK_STOCK_INICIAL.md')):
             if (ROOT / p).is_symlink(): raise ValueError('Symlink in package')
             target = p.name if name.endswith('.bat') else name
             files[target] = (ROOT / p).read_bytes()

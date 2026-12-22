@@ -14,11 +14,15 @@
 <h2>Pré-visualização</h2>
 <p>{{ report.pallets }} paletes declaradas.</p>
 <p>SHA-256 <code>{{ report.sha256 }}</code></p>
-<table><thead><tr><th>Linha</th><th>Artigo</th><th>Lote</th><th>Caixas</th><th>Paletes</th><th>Posições</th></tr></thead>
+<table><thead><tr><th>Linha</th><th>Artigo</th><th>Lote</th><th>Tipo</th><th>Caixas</th><th>Paletes</th><th>Posições</th></tr></thead>
 <tbody>{% for row in report.rows %}
-<tr><td>{{ row.row }}</td><td>{{ row.article or '—' }}</td><td>{{ row.lot or '—' }}</td><td>{{ row.boxes if row.boxes is not none else '—' }}</td><td>{{ row.pallets or '—' }}</td><td>{{ row.places|join(', ') }}</td></tr>
+<tr><td>{{ row.row }}</td><td>{{ row.article or '—' }}</td><td>{{ row.lot or '—' }}</td><td>{{ 'Incompleta' if row.incomplete else 'Completa' }}</td><td>{{ row.boxes if row.boxes is not none else 'Por confirmar' }}</td><td>{{ row.pallets or '—' }}</td><td>{{ row.places|join(', ') }}</td></tr>
 {% endfor %}</tbody></table>
 {% if report.issues %}<h2>Divergências por resolver</h2><ul>{% for issue in report.issues %}
 <li>Linha {{ issue.row }} · {{ issue.message }}</li>{% endfor %}</ul>{% endif %}
+<h2>Paletes individuais da prévia</h2>
+<table><thead><tr><th>Linha e ordinal</th><th>Artigo / lote</th><th>Local indicado</th><th>Evidência de caixas em entradas confirmadas</th></tr></thead>
+<tbody>{% for unit in report.units %}<tr><td>{{ unit.row }} / {{ unit.ordinal }}</td><td>{{ unit.article or '—' }} / {{ unit.lot or 'Por reconciliar' }}</td><td>{{ unit.source_location or 'Por confirmar' }}</td>
+<td>{% for evidence in unit.suggestions %}{{ evidence.boxes }} caixas · lote {{ evidence.lot }} · receção #{{ evidence.reception }}{% if evidence.guide %} ({{ evidence.guide }}){% endif %}{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</td></tr>{% endfor %}</tbody></table>
 {% endif %}
 {% endblock %}

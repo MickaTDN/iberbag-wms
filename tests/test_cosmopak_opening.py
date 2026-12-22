@@ -40,10 +40,12 @@ def test_opening_stock_keeps_missing_values_and_duplicate_positions_explicit():
     )
     report = cosmopak_opening.preview(data)
     assert report['rows'][0]['lot'] == '0001'
-    assert report['rows'][0]['boxes'] is None
+    assert report['rows'][0]['boxes'] is None and not report['rows'][0]['incomplete']
+    assert report['rows'][1]['incomplete']
+    assert [unit['source_location'] for unit in report['units'] if unit['row']==8] == ['G1','G1']
     assert report['rows'][1]['boxes'] == 0
     assert report['rows'][2]['places'] == ['G1']
-    assert {'BOXES_REQUIRED', 'INVALID_B', 'POSITIONS', 'DUPLICATE_POSITION', 'FORMULA_OR_ERROR'} == {
+    assert {'INVALID_B', 'RACK_FLOOR', 'DUPLICATE_POSITION', 'FORMULA_OR_ERROR'} == {
         issue['code'] for issue in report['issues']}
     cosmopak_opening.reconcile_positions(report, {'Z101': {'state': 'free'}, 'Z102': {'state': 'stored'}})
     assert any(issue['code'] == 'CATALOGUE_CONFLICT' for issue in report['issues'])
@@ -66,3 +68,29 @@ def test_opening_stock_preview_never_creates_pallets(restricted_web, role, conte
     with Session(owner, info={'ddn_context': 3}) as db:
         assert db.scalar(select(func.count()).select_from(CosmoPallet)) == 0
         assert db.scalar(select(func.count()).select_from(Stock)) == 0
+
+
+def test_opening_box_suggestions_use_confirmed_same_type_history(restricted_web):
+    from test_cosmopak import activate, confirm, place, plan, review, scoped, units
+
+    _, owner, engine, _, accounts, _ = restricted_web
+    admin, operator = accounts['admin'][0], accounts['operador'][0]
+    for slot in ('A101','A102','A103'):
+        activate(owner, admin, slot)
+    reception = plan(engine, admin, [
+        ('ART', 'Fictício', 'L1', 1, 40, ''),
+        ('ART', 'Fictício', 'L2', 1, 50, ''),
+        ('ART', 'Fictício', 'L1', 1, 13, 'X'),
+    ])
+    for pallet, slot in zip(units(engine, reception), ('A101','A102','A103')):
+        place(engine, operator, pallet[0], slot)
+    confirm(engine, admin, reception, review(engine, admin, operator, reception))
+    report = cosmopak_opening.preview(workbook(['ART', 'L1', None, 2, 'Q2']))
+    with scoped(engine, 3) as db:
+        cosmopak_opening.suggest_boxes(db, report)
+    assert len(report['units']) == 2
+    for pallet in report['units']:
+        assert pallet['boxes'] is None and pallet['slot'] is None
+        assert {(item['lot'], item['boxes'], item['reception']) for item in pallet['suggestions']} == {
+            ('L1', 40, reception), ('L2', 50, reception),
+        }

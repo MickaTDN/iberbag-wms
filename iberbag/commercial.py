@@ -118,8 +118,18 @@ def incoming_plan(db, receipt_id, choices=None, *, preview=True):
     demands = []
     for pending, line, order, info in pending_rows(db):
         balance = pending.quantidade - satisfied(db, pending.id)
-        if balance:
+        if balance > 0:
             demands.append([pending, line, order, info, balance])
+    # Keep the reviewed candidate set stable across multiple lines in this
+    # receipt. Filling one candidate must not silently select another later.
+    article_orders = {}
+    for _, old, order, info, balance in demands:
+        if not old.lote:
+            key = (old.artigo, old.stacked)
+            orders = article_orders.setdefault(key, {})
+            choice = orders.setdefault(order.id, dict(id=order.id, reference=order.reference,
+                                                       customer=info.customer, balance=0))
+            choice['balance'] += balance
     from .receiving import received_pairs
     pairs = received_pairs(db, receipt_id)
     result = []
@@ -143,7 +153,7 @@ def incoming_plan(db, receipt_id, choices=None, *, preview=True):
 
         left = allocate(exact, left)
         article = [item for item in typed if not item[1].lote and item[1].artigo == line.artigo and item[4]]
-        options = {item[2].id: item[2] for item in article}
+        options = article_orders.get((line.artigo, line.id in pairs), {})
         if left and len(options) > 1:
             if preview:
                 result.append(dict(line=line, choices=list(options.values()), quantidade=left))

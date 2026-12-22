@@ -55,7 +55,9 @@ def receipts(request: Request, page: int = 1, db: Session = Depends(database)):
     if not user:
         return redirect('/login')
     page = max(1, page)
-    query = select(Receipt).where(or_(Receipt.status == 'confirmed', Receipt.created_by == user.id))
+    query = select(Receipt)
+    if user.role != 'admin':
+        query = query.where(or_(Receipt.status == 'confirmed', Receipt.created_by == user.id))
     count = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(Receipt.id.desc()).offset((page - 1) * 50).limit(50)).all()
     return render(request, 'receipts.html', context(request, user, sess, rows=rows,

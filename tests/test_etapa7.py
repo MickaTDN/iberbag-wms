@@ -625,12 +625,11 @@ def test_runtime_allocation_constraint_serializes_concurrent_writers(restricted_
 
 
 @pytest.mark.parametrize('matches', [0, 1, 2])
-def test_article_only_pending_matches_receipt_without_existing_stock(restricted_web, matches):
+def test_article_only_pending_matches_receipt_without_existing_stock(restricted_web, pg_databases, tmp_path, matches):
     _, owner, engine, _, accounts, _ = restricted_web
     admin = accounts['admin'][0]
     operator = accounts['operador'][0]
     add_stock(owner, 'KNOWN', qty=6, lote='KNOWN')
-    article = 'ARTICLE-TO-RECEIVE'
     with Session(engine) as db:
         existing = db.scalar(select(Stock).where(Stock.lote == 'KNOWN'))
         article = existing.artigo
@@ -650,7 +649,7 @@ def test_article_only_pending_matches_receipt_without_existing_stock(restricted_
         line = db.scalar(select(ReceiptLine).where(ReceiptLine.receipt_id == receipt_id))
         if matches == 2:
             preview = biz.incoming_plan(db, receipt_id)
-            assert [order.id for order in preview[0]['choices']] == orders
+            assert [order['id'] for order in preview[0]['choices']] == orders
             with pytest.raises(receipt.ReceivingError, match='Selecionar'):
                 receipt.confirm_receipt(db, operator, receipt_id, 1)
             with pytest.raises(receipt.ReceivingError, match='Administrador'):
@@ -672,3 +671,12 @@ def test_article_only_pending_matches_receipt_without_existing_stock(restricted_
         assert receipt.remaining(db, line) == (1 if matches else 3)
         assert db.get(ReceiptDocument, receipt_id) is not None
         assert db.scalar(select(Stock.quantidade).where(Stock.lote == 'KNOWN')) == original_stock
+
+    if matches == 2:
+        folder = tmp_path / 'article-demand'
+        backup.backup(owner, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
+        restored = pg_databases(restricted=True)
+        assert backup.restore(restored, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
+        with Session(restored) as db:
+            assert biz.allocations(db, receipt_id)[0][3].id == orders[-1]
+            assert db.get(ReceiptDocument, receipt_id) is not None

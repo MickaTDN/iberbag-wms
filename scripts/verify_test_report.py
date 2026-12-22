@@ -22,6 +22,7 @@ REQUIRED_POSTGRES = {
     'test_ddn_contexts.test_pending_allocations_do_not_cross_owners',
     'test_office_deployment.test_production_office_profile_blocks_postponed_contexts',
     'test_etapa7.test_article_only_pending_matches_receipt_without_existing_stock',
+    'test_cosmopak_opening.test_opening_stock_preview_never_creates_pallets',
     'test_ddn_contexts.test_context_capacity_and_catalogue_are_resolved_exactly',
     'test_ddn_contexts.test_inventory_scope_clock_and_adjustments_are_isolated',
     'test_ddn_contexts.test_server_and_composite_foreign_keys_refuse_wrong_context',

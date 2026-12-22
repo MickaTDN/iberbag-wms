@@ -18,6 +18,32 @@ def access(request,db,data=None,admin=False):
     if not service.enabled(db) or (admin and user.role!='admin'):raise HTTPException(403,'Contexto/permissão Cosmopak inválidos.')
     return user,sess
 
+@router.get('/cosmopak/opening-stock')
+def opening_stock(request: Request, db=Depends(database)):
+    user, sess = access(request, db, admin=True)
+    return render(request, 'cosmopak_opening_stock.html', context(
+        request, user, sess, key=secrets.token_hex(16), report=None))
+
+
+@router.post('/cosmopak/opening-stock/preview')
+def opening_stock_preview(request: Request, data: dict=Depends(named_upload_form), db=Depends(database)):
+    from . import cosmopak_opening
+
+    access(request, db, data, admin=True)
+    db.rollback()
+    try:
+        report = cosmopak_opening.preview(data['excel'])
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    user, sess = access(request, db, data, admin=True)
+    cosmos = physical_locations.physical_statuses(db)
+    if not physical_locations.common_catalogue_enabled(db):
+        cosmos = {}
+    cosmopak_opening.reconcile_positions(report, cosmos)
+    return render(request, 'cosmopak_opening_stock.html', context(
+        request, user, sess, key=secrets.token_hex(16), report=report))
+
+
 @router.get('/cosmopak/receptions')
 def index(request:Request,db=Depends(database)):
     user,sess=access(request,db)

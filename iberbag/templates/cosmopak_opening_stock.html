@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% block crumb %}Cosmopak / Stock inicial{% endblock %}
+{% block content %}
+<h1>Reconciliação do stock inicial Cosmopak</h1>
+<p>Conferir a folha STOCK e resolver as divergências antes da carga inicial.</p>
+<form method="post" action="/cosmopak/opening-stock/preview" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="context_id" value="{{ active_context_id }}">
+<input type="hidden" name="request_key" value="{{ key }}">
+<label>Excel de stock inicial <input type="file" name="excel" accept=".xlsx" required></label>
+<button class="btn">Pré-visualizar sem gravar</button>
+</form>
+{% if report %}
+<h2>Pré-visualização</h2>
+<p>{{ report.pallets }} paletes declaradas.</p>
+<p>SHA-256 <code>{{ report.sha256 }}</code></p>
+<table><thead><tr><th>Linha</th><th>Artigo</th><th>Lote</th><th>Caixas</th><th>Paletes</th><th>Posições</th></tr></thead>
+<tbody>{% for row in report.rows %}
+<tr><td>{{ row.row }}</td><td>{{ row.article or '—' }}</td><td>{{ row.lot or '—' }}</td><td>{{ row.boxes if row.boxes is not none else '—' }}</td><td>{{ row.pallets or '—' }}</td><td>{{ row.places|join(', ') }}</td></tr>
+{% endfor %}</tbody></table>
+{% if report.issues %}<h2>Divergências por resolver</h2><ul>{% for issue in report.issues %}
+<li>Linha {{ issue.row }} · {{ issue.message }}</li>{% endfor %}</ul>{% endif %}
+{% endif %}
+{% endblock %}

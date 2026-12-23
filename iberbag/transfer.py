@@ -288,6 +288,10 @@ def archive_inventory(connection, expected):
                 if fingerprint(projected) == old['sha256'] or old_context_projection: data[name] = projected
     wanted = set(expected.get('tables', {}))
     current = {t.name for t in TABLES}
+    if not wanted & CONTAINER_TABLES:
+        if any(data[name] for name in CONTAINER_TABLES):
+            raise ValueError('Backup anterior não abrange o livro Iberbag de contentores.')
+        current -= CONTAINER_TABLES
     if not wanted & PACKING_TABLES:
         if any(data[n] for n in PACKING_TABLES-{'physical_staging_areas'}) or data['physical_staging_areas']!=[dict(id=1,warehouse_id=1,label='Zona de preparação')]:raise ValueError('Backup anterior não abrange PACKINGs/presenças físicas.')
         current-=PACKING_TABLES
@@ -445,6 +449,8 @@ def require_empty(connection):
 def apply(bundle, engine):
     require_test_target(engine)
     data, report = load_bundle(bundle)
+    if any(data[name] for name in CONTAINER_TABLES):
+        raise ValueError('Usar um backup PostgreSQL verificado para o livro Iberbag de contentores.')
     if any(data[name] for name in (PACKING_TABLES-{'physical_staging_areas'}) | COSMO_TABLES | SHARED_TABLES | (VALMET_TABLES-{'valmet_owners'})|PLANNING_TABLES|SHIPPING_TABLES|CONTROL_TABLES|ROLL_TABLES|IMPORT_TABLES|(NKT_TABLES-{'nkt_owners'})|NKT_RECEIVING_TABLES|NKT_LOADING_TABLES|NKT_INVENTORY_TABLES|(ALCOBRE_TABLES-{'alcobre_owners','alcobre_zones'})|ALCOBRE_DISPATCH_TABLES|ALCOBRE_INVENTORY_TABLES):
         raise ValueError('Importação operacional Valmet não implementada. Usar backup/restauro PostgreSQL verificado.')
     with engine.begin() as connection:

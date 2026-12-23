@@ -21,6 +21,8 @@ REQUIRED_POSTGRES = {
     'test_ddn_contexts.test_ovar_stock_is_never_available_in_escapaes',
     'test_ddn_contexts.test_pending_allocations_do_not_cross_owners',
     'test_container_receiving.test_container_preview_context_and_no_stock_writes',
+    'test_container_receiving.test_container_registration_is_once_and_preserves_backup',
+    'test_container_receiving.test_container_places_reserves_counts_and_releases_only_on_shipment',
     'test_ddn_contexts.test_context_capacity_and_catalogue_are_resolved_exactly',
     'test_ddn_contexts.test_inventory_scope_clock_and_adjustments_are_isolated',
     'test_ddn_contexts.test_server_and_composite_foreign_keys_refuse_wrong_context',

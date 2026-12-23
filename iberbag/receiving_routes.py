@@ -80,12 +80,15 @@ def container_receipt(request: Request, db: Session=Depends(database)):
         return redirect('/login')
     if not enabled(db):
         raise HTTPException(403, 'A entrada por contentor é exclusiva de Iberbag/Ovar.')
-    return render(request, 'container_receipt.html', context(request, user, sess, report=None, submitted={}))
+    from .database import ContainerReceipt
+    receipts = db.scalars(select(ContainerReceipt).order_by(ContainerReceipt.id.desc()).limit(50)).all()
+    return render(request, 'container_receipt.html', context(
+        request, user, sess, report=None, submitted={}, receipts=receipts))
 
 
 @router.post('/receipts/container/preview')
 def container_preview(request: Request, data: dict=Depends(receiving_form), db: Session=Depends(database)):
-    from .container_receiving import preview
+    from .container_receiving import preview, fingerprint
     from .stacked import enabled
 
     user, sess = form_actor(request, db, data, operational=False)
@@ -95,7 +98,65 @@ def container_preview(request: Request, data: dict=Depends(receiving_form), db: 
         report = preview(data.get('reference'), data.get('single_measure', ''), data.get('mixed', ''))
     except service.ReceivingError as error:
         return failure(request, user, sess, error)
-    return render(request, 'container_receipt.html', context(request, user, sess, report=report, submitted=data))
+    return render(request, 'container_receipt.html', context(
+        request, user, sess, report=report, submitted=data, digest=fingerprint(report), key=secrets.token_hex(16)))
+
+
+@router.post('/receipts/container/confirm')
+def container_confirm(request: Request, data: dict=Depends(receiving_form), db: Session=Depends(database)):
+    from .container_receiving import preview, register
+
+    user, sess = form_actor(request, db, data)
+    try:
+        report = preview(data.get('reference'), data.get('single_measure', ''), data.get('mixed', ''))
+        ident = register(db, user.id, data.get('request_key'), report, data.get('digest'))
+        return redirect(f'/receipts/container/{ident}')
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
+
+
+@router.get('/receipts/container/{ident}')
+def container_detail(ident: int, request: Request, db: Session=Depends(database)):
+    import json
+    from .database import ContainerMovement, ContainerReceipt, ContainerPallet
+    from .stacked import enabled
+
+    user, sess = identity(request, db)
+    if not user:
+        return redirect('/login')
+    if not enabled(db):
+        raise HTTPException(403, 'A entrada por contentor é exclusiva de Iberbag/Ovar.')
+    header = db.get(ContainerReceipt, ident)
+    if not header:
+        raise HTTPException(404, 'Contentor inexistente.')
+    pallets = db.scalars(select(ContainerPallet).where(ContainerPallet.receipt_id == ident)
+                         .order_by(ContainerPallet.ordinal)).all()
+    state = {}
+    observations = {}
+    for move in db.scalars(select(ContainerMovement).join(ContainerPallet).where(ContainerPallet.receipt_id == ident)
+                           .order_by(ContainerMovement.id)):
+        if move.kind.startswith('count_'):
+            observations[move.pallet_id] = move
+        else:
+            state[move.pallet_id] = move
+    return render(request, 'container_receipt.html', context(
+        request, user, sess, header=header, submitted={}, observations=observations, pallets=[
+            dict(id=pallet.id, kind=pallet.kind, components=json.loads(pallet.components),
+                 state=state.get(pallet.id), key=secrets.token_hex(16)) for pallet in pallets
+        ]))
+
+
+@router.post('/receipts/container/pallets/{ident}/move')
+def container_move(ident: int, request: Request, data: dict=Depends(receiving_form), db: Session=Depends(database)):
+    from .container_receiving import move
+
+    user, sess = form_actor(request, db, data)
+    try:
+        receipt = move(db, user.id, data.get('request_key'), ident, data.get('kind'),
+                       reason=data.get('reason'), local=data.get('local'))
+        return redirect(f'/receipts/container/{receipt}')
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
 
 
 @router.get('/receipts/{receipt_id}/edit')

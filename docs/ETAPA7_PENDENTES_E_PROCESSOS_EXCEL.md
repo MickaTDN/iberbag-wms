@@ -271,13 +271,19 @@ os documentos históricos permanecem preservados.
 
 ## Descarga Iberbag por contentor e medidas
 
-A prévia distingue completas e incompletas de medida única, sem exigir caixas,
-e mistas de duas ou mais medidas, com a quantidade de cada componente. Cada
-palete mista conta uma vez. O ensaio de referência produz 23 completas,
-uma incompleta e uma mista de 45 caixas, num total de 25 paletes físicas.
+A descarga de contentor mantém um registo de origem e uma identidade interna
+por palete. Completas e incompletas de medida única mantêm caixas desconhecidas.
+A composição mista regista duas ou mais medidas e as caixas de cada componente,
+numa única palete. O ensaio de referência produz 23 completas, uma incompleta e
+uma mista de 45 caixas, num total de 25 paletes físicas.
 
-Continua pendente ligar esta prévia ao livro operacional, com identidade interna
-por palete, origem, posição, reserva, expedição e inventário. A saída usa FIFO
-entre paletes elegíveis da mesma medida e tipo. A palete mista é selecionada
-explicitamente com a composição intacta. A posição é libertada quando a
-expedição é confirmada. A junção e o fracionamento ficam fora deste circuito.
+Confirmar a revisão da descarga antes de arrumar. Cada movimento pertence à
+identidade da palete. A arrumação exige uma posição individual ativa e livre
+no catálogo comum. A reserva respeita FIFO por medida e tipo. Nas mistas,
+o operador seleciona explicitamente a palete e confere a composição. A
+confirmação administrativa da expedição liberta a posição. Registar presença
+ou falta no inventário. A falta bloqueia reserva e expedição até nova
+conferência. A junção e o fracionamento ficam fora deste circuito.
+
+Homologar a descarga, as posições e o confronto entre encomenda, composição,
+reserva, expedição e inventário em Windows 11 antes da primeira utilização.

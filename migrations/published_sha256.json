@@ -19,5 +19,8 @@
   "migrations/versions/ddn_0022_common_branch.sql": "409603e00da9eca2d4f580f5ba90c4002810dbe8f7d11ca22d0fad5e50c42277",
   "migrations/versions/ddn_0023_iberbag_office_pending.py": "ac0d4e93eb4723925a9c7927c0a3ab7f2b1a73d3f3402b579c6531636c0163d7",
   "migrations/versions/ddn_0024_stacked_receipt_evidence.py": "baa48794bce87a233a7e8a216d60b1156c29f7bc398f51a6ed2c669c3bebf5ed",
-  "migrations/versions/ddn_0025_pending_allocation_runtime.py": "33011bfd047c096ee8dca4d04f05e6835b8d3e254ff1997f4d7496196c19e32e"
+  "migrations/versions/ddn_0025_pending_allocation_runtime.py": "33011bfd047c096ee8dca4d04f05e6835b8d3e254ff1997f4d7496196c19e32e",
+  "migrations/versions/ddn_0026_iberbag_containers.py": "9fc5b10480dd227aa38b3c4a5f9095910ae73169f46b0ba0f267841eebd6b7ee",
+  "migrations/versions/ddn_0026_iberbag_containers.sql": "205df06cfbe7a78de42e912dea0842e35196fa1e24fd7978b87a4fc2be27e1c3",
+  "migrations/versions/ddn_0026_container_shared_branch.sql": "ac7d2a5631a0c5bb502fcfa6def967dad341e7d41ed7fb60b733179d1e9b0fae"
 }

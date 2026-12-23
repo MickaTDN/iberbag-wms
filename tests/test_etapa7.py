@@ -626,7 +626,7 @@ def test_runtime_allocation_constraint_serializes_concurrent_writers(restricted_
 
 @pytest.mark.parametrize('matches', [0, 1, 2])
 def test_article_only_pending_matches_receipt_without_existing_stock(restricted_web, pg_databases, tmp_path, matches):
-    _, owner, engine, _, accounts, _ = restricted_web
+    app, owner, engine, _, accounts, tokens = restricted_web
     admin = accounts['admin'][0]
     operator = accounts['operador'][0]
     add_stock(owner, 'KNOWN', qty=6, lote='KNOWN')
@@ -636,10 +636,22 @@ def test_article_only_pending_matches_receipt_without_existing_stock(restricted_
         original_stock = existing.quantidade
         orders = []
         for i in range(matches):
-            ident = biz.save_preparation(
-                db, admin, secrets.token_hex(16), f'ARTICLE-{i}', 'FICTÍCIO', 'normal',
-                [('', '2', '', '0', article)], review=True,
-            )
+            if matches == 1:
+                token, csrf = tokens['admin']
+                with TestClient(app, follow_redirects=False) as client:
+                    client.cookies.set('wms_session', token)
+                    response = client.post('/dispatches/save', data={
+                        'csrf': csrf, 'context_id': '1', 'request_key': secrets.token_hex(16),
+                        'reference': f'ARTICLE-{i}', 'customer': 'FICTÍCIO', 'channel': 'normal',
+                        'artigo_sem_lote_0': article, 'quantidade_0': '2', 'action': 'review',
+                    })
+                    assert response.status_code == 303
+                    ident = int(response.headers['location'].split('/')[-1])
+            else:
+                ident = biz.save_preparation(
+                    db, admin, secrets.token_hex(16), f'ARTICLE-{i}', 'FICTÍCIO', 'normal',
+                    [('', '2', '', '0', article)], review=True,
+                )
             dispatch.confirm_preparation(db, admin, ident)
             orders.append(ident)
         assert db.scalar(select(Stock.quantidade).where(Stock.lote == 'KNOWN')) == original_stock

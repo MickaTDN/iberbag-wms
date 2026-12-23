@@ -280,3 +280,15 @@ encomenda compatível. Com várias, o Administrador abre a entrada em rascunho e
 seleciona uma encomenda por linha. Confirmar só depois de conferir o destino.
 Os excedentes seguem para arrumação normal e os restantes pendentes ficam em
 aberto. O registo liga encomenda, linha de receção, lote real e quantidades.
+## Descarga Iberbag por contentor e medidas
+
+A prévia distingue completas e incompletas de medida única, sem exigir caixas,
+e mistas de duas ou mais medidas, com a quantidade de cada componente. Cada
+palete mista conta uma vez. O ensaio de referência produz 23 completas,
+uma incompleta e uma mista de 45 caixas, num total de 25 paletes físicas.
+
+Continua pendente ligar esta prévia ao livro operacional, com identidade interna
+por palete, origem, posição, reserva, expedição e inventário. A saída usa FIFO
+entre paletes elegíveis da mesma medida e tipo. A palete mista é selecionada
+explicitamente com a composição intacta. A posição é libertada quando a
+expedição é confirmada. A junção e o fracionamento ficam fora deste circuito.

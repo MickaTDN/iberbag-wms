@@ -1,7 +1,7 @@
 name: DDN P0 WinSW candidate targeted
 on:
   push:
-    branches: [fix/ddn-p0-security-candidate]
+    branches: [fix/ddn-p0-security-candidate, fix/ddn-p0-security-candidate-validation]
   workflow_dispatch:
 permissions:
   contents: read

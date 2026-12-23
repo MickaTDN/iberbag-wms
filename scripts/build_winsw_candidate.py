@@ -28,6 +28,15 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def canonical_text(path):
+    # Windows Actions checkout may convert tracked text to CRLF.
+    return path.read_bytes().replace(b'\r\n', b'\n')
+
+
+def text_sha(path):
+    return hashlib.sha256(canonical_text(path)).hexdigest()
+
+
 def run(args, cwd, env=None, capture=False):
     return subprocess.run(args, cwd=cwd, env=env, check=True,
                           text=True, capture_output=capture).stdout
@@ -47,12 +56,15 @@ def build(work, output):
                                      'rollForward': 'disable'}}), encoding='utf-8')
     if run(['dotnet', '--version'], work, env, True).strip() != SDK:
         raise RuntimeError('Unapproved .NET SDK')
-    run(['git', '-c', 'core.autocrlf=false', 'clone', '--depth', '1', '--branch', TAG, UPSTREAM, str(source)], work)
+    run(['git', '-c', 'core.autocrlf=false', 'clone', '--config', 'core.autocrlf=false', '--depth', '1', '--branch', TAG, UPSTREAM, str(source)], work)
     if run(['git', 'rev-parse', 'HEAD'], source, capture=True).strip() != COMMIT:
         raise RuntimeError('Upstream tag moved')
     if run(['git', 'status', '--porcelain'], source, capture=True).strip():
         raise RuntimeError('Dirty upstream checkout')
-    patch = RECIPE / 'upstream.patch'
+    patch = work / 'upstream.patch'
+    patch.write_bytes(canonical_text(RECIPE / 'upstream.patch'))
+    if sha(patch) != '5ec2300c10c7eba67ff49f8b6a1793fe07480cf0f1561a3dd91d2385064a3d78':
+        raise RuntimeError('Reviewed patch hash differs')
     run(['git', '-c', 'core.autocrlf=false', 'apply', '--check', str(patch)], source)
     run(['git', '-c', 'core.autocrlf=false', 'apply', str(patch)], source)
     for project in PROJECTS:
@@ -88,13 +100,13 @@ def build(work, output):
     artifact = output / ARTIFACT
     shutil.copyfile(merged, artifact)
     for notice in RECIPE.glob('*LICENSE.txt'):
-        shutil.copyfile(notice, output / notice.name)
+        (output / notice.name).write_bytes(canonical_text(notice))
     for notice in RECIPE.glob('*NOTICE.txt'):
-        shutil.copyfile(notice, output / notice.name)
+        (output / notice.name).write_bytes(canonical_text(notice))
     upstream_license = source / 'LICENSE.txt'
-    if sha(upstream_license) != sha(RECIPE / 'WINSW-LICENSE.txt'):
+    if text_sha(upstream_license) != text_sha(RECIPE / 'WINSW-LICENSE.txt'):
         raise RuntimeError('Upstream license differs')
-    inputs = {str(p.relative_to(RECIPE)).replace(os.sep, '/'): sha(p)
+    inputs = {str(p.relative_to(RECIPE)).replace(os.sep, '/'): text_sha(p)
               for p in sorted(RECIPE.rglob('*')) if p.is_file()}
     proof = dict(kind='DDN self-built WinSW candidate; NOT RELEASE APPROVED',
                  upstream=UPSTREAM, source_commit=COMMIT, tag=TAG,

@@ -55,7 +55,9 @@ def receipts(request: Request, page: int = 1, db: Session = Depends(database)):
     if not user:
         return redirect('/login')
     page = max(1, page)
-    query = select(Receipt).where(or_(Receipt.status == 'confirmed', Receipt.created_by == user.id))
+    query = select(Receipt)
+    if user.role != 'admin':
+        query = query.where(or_(Receipt.status == 'confirmed', Receipt.created_by == user.id))
     count = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(Receipt.id.desc()).offset((page - 1) * 50).limit(50)).all()
     return render(request, 'receipts.html', context(request, user, sess, rows=rows,
@@ -69,6 +71,94 @@ def new_receipt(request: Request, db: Session = Depends(database)):
         return redirect('/login')
     return render(request, 'receipt_form.html', context(request, user, sess, receipt=None,
         lines=[], request_key=secrets.token_hex(16)))
+
+
+@router.get('/receipts/container')
+def container_receipt(request: Request, db: Session=Depends(database)):
+    from .stacked import enabled
+
+    user, sess = identity(request, db)
+    if not user:
+        return redirect('/login')
+    if not enabled(db):
+        raise HTTPException(403, 'A entrada por contentor é exclusiva de Iberbag/Ovar.')
+    from .database import ContainerReceipt
+    receipts = db.scalars(select(ContainerReceipt).order_by(ContainerReceipt.id.desc()).limit(50)).all()
+    return render(request, 'container_receipt.html', context(
+        request, user, sess, report=None, submitted={}, receipts=receipts))
+
+
+@router.post('/receipts/container/preview')
+def container_preview(request: Request, data: dict=Depends(receiving_form), db: Session=Depends(database)):
+    from .container_receiving import preview, fingerprint
+    from .stacked import enabled
+
+    user, sess = form_actor(request, db, data, operational=False)
+    if not enabled(db):
+        raise HTTPException(403, 'A entrada por contentor é exclusiva de Iberbag/Ovar.')
+    try:
+        report = preview(data.get('reference'), data.get('single_measure', ''), data.get('mixed', ''))
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
+    return render(request, 'container_receipt.html', context(
+        request, user, sess, report=report, submitted=data, digest=fingerprint(report), key=secrets.token_hex(16)))
+
+
+@router.post('/receipts/container/confirm')
+def container_confirm(request: Request, data: dict=Depends(receiving_form), db: Session=Depends(database)):
+    from .container_receiving import preview, register
+
+    user, sess = form_actor(request, db, data)
+    try:
+        report = preview(data.get('reference'), data.get('single_measure', ''), data.get('mixed', ''))
+        ident = register(db, user.id, data.get('request_key'), report, data.get('digest'))
+        return redirect(f'/receipts/container/{ident}')
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
+
+
+@router.get('/receipts/container/{ident}')
+def container_detail(ident: int, request: Request, db: Session=Depends(database)):
+    import json
+    from .database import ContainerMovement, ContainerReceipt, ContainerPallet
+    from .stacked import enabled
+
+    user, sess = identity(request, db)
+    if not user:
+        return redirect('/login')
+    if not enabled(db):
+        raise HTTPException(403, 'A entrada por contentor é exclusiva de Iberbag/Ovar.')
+    header = db.get(ContainerReceipt, ident)
+    if not header:
+        raise HTTPException(404, 'Contentor inexistente.')
+    pallets = db.scalars(select(ContainerPallet).where(ContainerPallet.receipt_id == ident)
+                         .order_by(ContainerPallet.ordinal)).all()
+    state = {}
+    observations = {}
+    for move in db.scalars(select(ContainerMovement).join(ContainerPallet).where(ContainerPallet.receipt_id == ident)
+                           .order_by(ContainerMovement.id)):
+        if move.kind.startswith('count_'):
+            observations[move.pallet_id] = move
+        else:
+            state[move.pallet_id] = move
+    return render(request, 'container_receipt.html', context(
+        request, user, sess, header=header, submitted={}, observations=observations, pallets=[
+            dict(id=pallet.id, kind=pallet.kind, components=json.loads(pallet.components),
+                 state=state.get(pallet.id), key=secrets.token_hex(16)) for pallet in pallets
+        ]))
+
+
+@router.post('/receipts/container/pallets/{ident}/move')
+def container_move(ident: int, request: Request, data: dict=Depends(receiving_form), db: Session=Depends(database)):
+    from .container_receiving import move
+
+    user, sess = form_actor(request, db, data)
+    try:
+        receipt = move(db, user.id, data.get('request_key'), ident, data.get('kind'),
+                       reason=data.get('reason'), local=data.get('local'))
+        return redirect(f'/receipts/container/{receipt}')
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
 
 
 @router.get('/receipts/{receipt_id}/edit')
@@ -105,7 +195,7 @@ def receipt_detail(receipt_id: int, request: Request, db: Session = Depends(data
     if not user:
         return redirect('/login')
     receipt = db.get(Receipt, receipt_id)
-    if not receipt or (receipt.status == 'draft' and receipt.created_by != user.id):
+    if not receipt or (receipt.status == 'draft' and receipt.created_by != user.id and user.role != 'admin'):
         raise HTTPException(404, 'Entrada não encontrada.')
     lines = db.scalars(select(ReceiptLine).where(ReceiptLine.receipt_id == receipt.id).order_by(ReceiptLine.id)).all()
     events = db.scalars(select(Putaway).join(ReceiptLine).where(ReceiptLine.receipt_id == receipt.id,
@@ -122,7 +212,9 @@ def receipt_detail(receipt_id: int, request: Request, db: Session = Depends(data
 def confirm_receipt(receipt_id: int, request: Request, data: dict = Depends(receiving_form), db: Session = Depends(database)):
     user, sess = form_actor(request, db, data)
     try:
-        service.confirm_receipt(db, user.id, receipt_id, integer(data.get('version')))
+        choices = {integer(name.removeprefix('pending_order_')): integer(value)
+                   for name, value in data.items() if name.startswith('pending_order_') and value}
+        service.confirm_receipt(db, user.id, receipt_id, integer(data.get('version')), choices)
         return redirect(f'/receipts/{receipt_id}')
     except service.ReceivingError as error:
         return failure(request, user, sess, error)

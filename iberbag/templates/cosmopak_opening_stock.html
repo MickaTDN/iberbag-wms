@@ -1,0 +1,65 @@
+{% extends 'base.html' %}
+{% block crumb %}Cosmopak / Stock inicial{% endblock %}
+{% block content %}
+<h1>Reconciliação do stock inicial Cosmopak</h1>
+<p>Conferir a folha STOCK e resolver as divergências antes da carga inicial.</p>
+{% if not batch %}<form method="post" action="/cosmopak/opening-stock/preview" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="context_id" value="{{ active_context_id }}">
+<input type="hidden" name="request_key" value="{{ key }}">
+<label>Excel de stock inicial <input type="file" name="excel" accept=".xlsx" required></label>
+<button class="btn">Pré-visualizar sem gravar</button>
+</form>{% endif %}
+{% if report %}
+<h2>Pré-visualização</h2>
+<p>{{ report.pallets }} paletes declaradas.</p>
+<p>SHA-256 <code>{{ report.sha256 }}</code></p>
+<table><thead><tr><th>Linha</th><th>Artigo</th><th>Lote</th><th>Tipo</th><th>Caixas</th><th>Paletes</th><th>Posições</th></tr></thead>
+<tbody>{% for row in report.rows %}
+<tr><td>{{ row.row }}</td><td>{{ row.article or '—' }}</td><td>{{ row.lot or '—' }}</td><td>{{ 'Incompleta' if row.incomplete else 'Completa' }}</td><td>{{ row.boxes if row.boxes is not none else 'Por confirmar' }}</td><td>{{ row.pallets or '—' }}</td><td>{{ row.places|join(', ') }}</td></tr>
+{% endfor %}</tbody></table>
+{% if report.issues %}<h2>Divergências por resolver</h2><ul>{% for issue in report.issues %}
+<li>Linha {{ issue.row }} · {{ issue.message }}</li>{% endfor %}</ul>{% endif %}
+<h2>Paletes individuais da prévia</h2>
+<table><thead><tr><th>Linha e ordinal</th><th>Artigo / lote</th><th>Local indicado</th><th>Evidência de caixas em entradas confirmadas</th></tr></thead>
+<tbody>{% for unit in report.units %}<tr><td>{{ unit.row }} / {{ unit.ordinal }}</td><td>{{ unit.article or '—' }} / {{ unit.lot or 'Por reconciliar' }}</td><td>{{ unit.source_location or 'Por confirmar' }}</td>
+<td>{% for evidence in unit.suggestions %}{{ evidence.boxes }} caixas · lote {{ evidence.lot }} · receção #{{ evidence.reception }}{% if evidence.guide %} ({{ evidence.guide }}){% endif %}{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</td></tr>{% endfor %}</tbody></table>
+{% if batch %}
+<h2>Inventário de abertura registado</h2>
+<p>Posições individuais comprovadas ficam atribuídas no catálogo comum. As paletes deste registo aguardam reconciliação operacional.</p>
+<table><thead><tr><th>Identidade</th><th>Artigo / lote</th><th>Posição individual</th><th>Reconciliação</th></tr></thead><tbody>
+{% for pallet,state in pallets %}<tr><td>#{{ pallet.id }}</td><td>{{ pallet.article }} / {{ pallet.lot or 'Por reconciliar' }}</td><td>{% set hint = hints.get((pallet.source_row,pallet.ordinal)) %}{{ state.local or hint or 'Por confirmar' }}
+{% if state.status=='planned' or (state.status=='placed' and state.actual_boxes is none) %}<form method="post" action="/cosmopak/opening-stock/pallets/{{ pallet.id }}/place">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}">
+<input type="hidden" name="request_key" value="{{ placement_keys[pallet.id] }}"><input type="hidden" name="version" value="{{ state.version }}">
+<label>Posição individual <input name="local" maxlength="4" value="{{ state.local or '' }}" required></label>
+{% if state.actual_boxes is none and pallet.boxes is none %}<label>Caixas comprovadas <input name="boxes" type="number" min="0"></label>{% endif %}
+<label>Comprovação <input name="evidence" maxlength="120" required></label>
+<button>Confirmar posição</button>
+</form>{% endif %}</td><td>
+{% if state.status in ('approved','shipped') %}{{ 'Disponível / em operação' if state.status=='approved' else 'Expedida' }}
+{% elif not pallet.lot or (state.status=='placed' and state.actual_boxes is not none) %}
+<form method="post" action="/cosmopak/opening-stock/pallets/{{ pallet.id }}/reconcile">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}">
+<input type="hidden" name="request_key" value="{{ reconcile_keys[pallet.id] }}"><input type="hidden" name="version" value="{{ state.version }}">
+{% if not pallet.lot %}<input type="hidden" name="action" value="identify"><label>Lote comprovado <input name="lot" maxlength="120" required></label>
+{% else %}<input type="hidden" name="action" value="approve">{% endif %}
+<label>Documento ou conferência <input name="evidence" maxlength="120" required></label>
+<button>{{ 'Confirmar lote' if not pallet.lot else 'Disponibilizar stock' }}</button>
+</form>
+{% else %}Pendente{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+{% else %}
+<h2>Registar inventário físico de abertura</h2>
+<form method="post" action="/cosmopak/opening-stock/register" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="context_id" value="{{ active_context_id }}">
+<input type="hidden" name="request_key" value="{{ key }}">
+<input type="hidden" name="sha256" value="{{ report.sha256 }}">
+<label>Selecionar o mesmo Excel <input type="file" name="excel" accept=".xlsx" required></label>
+<label>Comprovação das posições individuais <textarea name="evidence" required maxlength="200"></textarea></label>
+<button class="btn">Confirmar inventário de abertura e atribuir posições comprovadas</button>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

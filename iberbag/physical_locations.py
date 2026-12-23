@@ -335,6 +335,13 @@ def validate_shared_snapshot(data):
                 if len(goods)!=1 or goods[0]['id']!=state['stock_id'] or goods[0]['context_id']!=state['context_id']:invalid()
             elif state['state'] in ('pending_putaway','pending_transfer','awaiting_collection') and goods:invalid()
             if state['state']=='pending_putaway':
+                if state['source_kind']=='iberbag_container':
+                    moves=[r for r in data.get('iberbag_container_movements',[]) if
+                           r['pallet_id']==state['source_id'] and r['context_id']==state['context_id']
+                           and r['kind'] not in ('count_seen','count_missing')]
+                    last=max(moves,key=lambda r:r['id'],default=None)
+                    if not last or last['kind']=='ship' or last['local']!=master['label']:invalid()
+                    continue
                 if state['source_kind']=='cosmopak':
                     pending=next((r for r in data.get('cosmo_states',[]) if r['pallet_id']==state['source_id'] and r['context_id']==state['context_id']),None)
                     if not pending or pending['status'] not in ('placed','blocked') or pending['local']!=master['label']:invalid()

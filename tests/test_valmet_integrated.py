@@ -2,6 +2,8 @@
 import json,secrets
 from concurrent.futures import ThreadPoolExecutor
 import pytest
+from fastapi.testclient import TestClient
+from iberbag import deployment
 from sqlalchemy import select,func,text
 from iberbag import database as m,valmet as v,valmet_planning as p,valmet_shipping as s,valmet_control as c,valmet_rolls as r,backup,transfer
 from iberbag.privileges import validate_runtime
@@ -54,9 +56,20 @@ def counted_inventory(engine,actor,mode,**scope):
     return ident
 
 
-def test_integrated_valmet_office_lifecycle_and_reconciled_recovery(restricted_web,pg_databases,tmp_path):
+@pytest.mark.parametrize('production_office', [False, True], ids=['rehearsal','production-office'])
+def test_integrated_valmet_office_lifecycle_and_reconciled_recovery(
+    restricted_web, pg_databases, tmp_path, monkeypatch, production_office,
+):
     app,owner,engine,role,a,tokens=restricted_web;actor=a['admin'][0];setup(owner)
+    monkeypatch.setattr(deployment, 'OFFICE_ONLY', production_office)
     with engine.connect() as conn:validate_runtime(conn)
+    with TestClient(app, follow_redirects=False) as client:
+        for role, (token, _) in tokens.items():
+            client.cookies.set('wms_session', token)
+            client.cookies.set('ddn_context', '2')
+            assert client.get('/valmet/stock').status_code == 200
+            assert client.get('/valmet/imports').status_code == (200 if role == 'admin' else 403)
+
     with scoped(engine,1) as db:foreign_before=[dict(x) for x in db.execute(select(m.Stock.__table__)).mappings()]
     def multilots(b):b['Paletes'].append([None,'PALLET-B',None,'A2','PALLET-1',None])
     source,revision,digest,plan=stage(engine,actor,workbook(multilots));assert not plan['blocking']

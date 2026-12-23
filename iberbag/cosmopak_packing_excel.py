@@ -12,18 +12,22 @@ from .cosmopak_excel import integer,key
 FIELDS=('owner','article','lot','boxes')
 
 def analyze(content):
+    return analyze_sheet(content, 'Folha2')
+
+
+def analyze_sheet(content, sheet):
     if not isinstance(content,bytes) or not 1<=len(content)<=MAX_FILE:raise ValueError('Excel excede os limites técnicos.')
     try:
         with ZipFile(BytesIO(content)) as z:
             validate_archive(z);paths=_sheet_paths(z)
-            if 'Folha2' not in paths:raise ValueError('Folha2 em falta.')
+            if sheet not in paths:raise ValueError(f'Folha {sheet} em falta.')
             styles=[];formats={}
             if 'xl/styles.xml' in z.namelist():
                 st=ET.fromstring(z.read('xl/styles.xml'),forbid_dtd=True)
                 formats={int(v.attrib['numFmtId']):v.attrib['formatCode'] for v in st.findall('x:numFmts/x:numFmt',N)}
                 styles=[int(v.attrib.get('numFmtId','0')) for v in st.findall('x:cellXfs/x:xf',N)]
             depth=0;formulas=[];numeric=[];literals={};identifiers={};errors=[]
-            with z.open(paths['Folha2']) as src:
+            with z.open(paths[sheet]) as src:
                 for event,node in ET.iterparse(src,events=('start','end'),forbid_dtd=True):
                     if event=='start':
                         depth+=1
@@ -47,12 +51,12 @@ def analyze(content):
                             if len(formulas)+len(numeric)+len(errors)>27000:raise ValueError('Demasiadas células.')
                             node.clear()
             rows=[]
-            for number,values in sheet_rows(z,paths['Folha2'],_shared_strings(z)):
-                if number>1001 or len(values)>26 or any(isinstance(v,str) and len(v)>512 for v in values):raise ValueError('Folha2 excede 1000 linhas, 26 colunas ou o limite de texto.')
+            for number,values in sheet_rows(z,paths[sheet],_shared_strings(z)):
+                if number>1001 or len(values)>26 or any(isinstance(v,str) and len(v)>512 for v in values):raise ValueError(f'{sheet} excede 1000 linhas, 26 colunas ou o limite de texto.')
                 values=[identifiers.get(f'{chr(65+i)}{number}',v) for i,v in enumerate(values)]
                 rows.append(dict(row=number,cells=values))
     except (BadZipFile,DefusedXmlException,ET.ParseError,KeyError,IndexError,OverflowError) as error:raise ValueError('Excel malformado ou inseguro.') from error
-    return dict(sha256=sha256(content).hexdigest(),sheet='Folha2',rows=rows,formulas=formulas,numeric=numeric,numeric_literals=literals,identifiers=identifiers,errors=errors)
+    return dict(sha256=sha256(content).hexdigest(),sheet=sheet,rows=rows,formulas=formulas,numeric=numeric,numeric_literals=literals,identifiers=identifiers,errors=errors)
 
 
 def map_rows(report,mapping,reference,reference_cell=None,reason=None):

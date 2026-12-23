@@ -45,3 +45,16 @@ Registar para cada linha: resultado esperado/observado, responsável, data, vers
 | Encerramento | Parar/reiniciar aplicação sem perder arquivos; backups/provas guardados em local privado; nenhum processo ou dado empresarial alterado |
 
 A CI Windows/SQLite **não substitui** esta homologação física nem valida PostgreSQL nativo, impressoras ou rede reais. Qualquer divergência bloqueia autorização de produção até investigação. Importação real só numa tarefa posterior expressamente autorizada, com Excel atualizado e procedimentos da Fase 2B.4C.
+
+## Aceitação para a primeira entrada em produção
+
+O teste integrado corre também no perfil de escritório, a partir de uma conta
+runtime restrita. Mantém o ensaio de referência com os cinco contextos e verifica
+o acesso administrativo à importação e a consulta de stock pelos dois perfis.
+
+A homologação física deve usar a revisão da candidata e comprovar a conferência
+das oito folhas, inventário inicial e capacidade das posições. Antes da única
+confirmação da base histórica, rever o digest e resolver bloqueios. Validar o
+saldo por identidade, posição, lote, unidade e categoria. Conservar a autoria
+e datas originais conhecidas. Aplicar a sequência de preparação, expedição,
+transferência, inventário e restauro isolado a partir desse mesmo estado.

@@ -191,7 +191,7 @@ def test_existing_pr9_encrypted_archive_uses_original_authenticated_inventory(pg
         conn.execute(text("INSERT INTO stock(artigo,lote,carga,local,quantidade) VALUES ('ART','LOT','SYNTHETIC-LEGACY','A101',3)"))
     native = {}
     with source.connect() as conn:
-        for name in sorted(set(Base.metadata.tables)-((transfer.PACKING_TABLES | transfer.COSMO_TABLES) | transfer.SHARED_TABLES)-transfer.CONTEXT_TABLES-transfer.PHYSICAL_TABLES-transfer.NUMBER_TABLES-transfer.VALMET_TABLES-transfer.PLANNING_TABLES-transfer.SHIPPING_TABLES-(transfer.CONTROL_TABLES|transfer.ROLL_TABLES|transfer.IMPORT_TABLES|transfer.NKT_TABLES|transfer.NKT_RECEIVING_TABLES|transfer.NKT_LOADING_TABLES|(transfer.NKT_INVENTORY_TABLES | (transfer.ALCOBRE_TABLES | (transfer.ALCOBRE_DISPATCH_TABLES | transfer.ALCOBRE_INVENTORY_TABLES))))):
+        for name in sorted(set(Base.metadata.tables)-transfer.CONTAINER_TABLES-((transfer.PACKING_TABLES | transfer.COSMO_TABLES) | transfer.SHARED_TABLES)-transfer.CONTEXT_TABLES-transfer.PHYSICAL_TABLES-transfer.NUMBER_TABLES-transfer.VALMET_TABLES-transfer.PLANNING_TABLES-transfer.SHIPPING_TABLES-(transfer.CONTROL_TABLES|transfer.ROLL_TABLES|transfer.IMPORT_TABLES|transfer.NKT_TABLES|transfer.NKT_RECEIVING_TABLES|transfer.NKT_LOADING_TABLES|(transfer.NKT_INVENTORY_TABLES | (transfer.ALCOBRE_TABLES | (transfer.ALCOBRE_DISPATCH_TABLES | transfer.ALCOBRE_INVENTORY_TABLES))))):
             table = Table(name, MetaData(), autoload_with=conn)
             native[name] = [dict(row) for row in conn.execute(select(table).order_by(*table.primary_key.columns)).mappings()]
     original_inventory = transfer.inventory(native)

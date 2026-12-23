@@ -83,7 +83,7 @@ def render_preparation(order,info,lines,picks):
                 missing = line.quantidade - totals[line.id]
                 if missing:
                     shortages.append(len(rows) + 1)
-                    rows.append((dest, line.artigo, missing, line.lote, 'S/ Stock — não recolher', ''))
+                    rows.append((dest, line.artigo, missing, line.lote or 'A receber', 'S/ Stock — não recolher', ''))
             groups.append((start, len(rows)))
     else:
         title = 'IBERBAG — SAÍDA'
@@ -92,7 +92,7 @@ def render_preparation(order,info,lines,picks):
             line = by_line[pick.line_id]
             for _ in range(pick.quantidade):
                 rows.append((len(rows) + 1, line.artigo, line.lote, location(pick)))
-        subtitle.extend(f'Pendente: {line.artigo} / {line.lote} · {line.quantidade - totals[line.id]}'
+        subtitle.extend(f"Pendente: {line.artigo} / {line.lote or 'A receber'} · {line.quantidade - totals[line.id]}"
                         for line in lines if line.quantidade != totals[line.id])
     summary = f'Total pedido: {asked} · Disponíveis: {prepared} · Em falta: {asked-prepared}'
     return document(title, subtitle, [('', headers, rows, summary, False)],

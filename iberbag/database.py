@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from sqlalchemy import func, select, text, create_engine, String, Integer, Date, DateTime, Boolean, BigInteger, LargeBinary, ForeignKey, CheckConstraint, UniqueConstraint, Index, Text, ForeignKeyConstraint, event, inspect as sa_inspect, PrimaryKeyConstraint, Numeric
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, relationship, Session, with_loader_criteria
+from sqlalchemy.schema import FetchedValue
 
 ROOT = Path(__file__).resolve().parent.parent
 DATABASE_URL = os.getenv('WMS_DATABASE_URL', f'sqlite:///{ROOT / "iberbag-dev.db"}')
@@ -554,6 +555,52 @@ class ReceiptDocument(Scoped, Base):
     receipt_id: Mapped[int] = mapped_column(ForeignKey('receipts.id'), primary_key=True)
     pdf: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class ContainerReceipt(Scoped, Base):
+    __tablename__ = 'iberbag_container_receipts'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    reference_key: Mapped[str] = mapped_column(String(240), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    total: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_by: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
+    __table_args__ = (
+        UniqueConstraint('context_id', 'reference_key'),
+        UniqueConstraint('context_id', 'request_key'),
+        CheckConstraint('total BETWEEN 1 AND 1000', name='container_receipt_count'),
+    )
+
+
+class ContainerPallet(Scoped, Base):
+    __tablename__ = 'iberbag_container_pallets'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    receipt_id: Mapped[int] = mapped_column(ForeignKey('iberbag_container_receipts.id'), nullable=False)
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    components: Mapped[str] = mapped_column(Text, nullable=False)
+    __table_args__ = (
+        UniqueConstraint('context_id', 'receipt_id', 'ordinal'),
+        CheckConstraint("ordinal > 0 AND kind IN ('completa','incompleta','mista')", name='container_pallet_kind'),
+    )
+
+
+class ContainerMovement(Scoped, Base):
+    __tablename__ = 'iberbag_container_movements'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pallet_id: Mapped[int] = mapped_column(ForeignKey('iberbag_container_pallets.id'), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    local: Mapped[str | None] = mapped_column(String(120))
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
+    __table_args__ = (
+        UniqueConstraint('context_id', 'request_key'),
+        CheckConstraint("kind IN ('place','reserve','release','ship','count_seen','count_missing')", name='container_movement_kind'),
+    )
 
 
 class IncompleteComposition(Scoped, Base):
@@ -1415,7 +1462,7 @@ class CosmoPallet(Scoped,Base):
     article: Mapped[str]=mapped_column(String(120),nullable=False)
     description: Mapped[str]=mapped_column(String(240),nullable=False)
     lot: Mapped[str]=mapped_column(String(120),nullable=False)
-    boxes: Mapped[int]=mapped_column(Integer,nullable=False)
+    boxes: Mapped[int|None]=mapped_column(Integer)
     incomplete: Mapped[bool]=mapped_column(Boolean,nullable=False)
     __table_args__=(UniqueConstraint('reception_id','source_row','ordinal'),CheckConstraint('source_row>0 AND ordinal>0 AND boxes>=0',name='cosmo_pallet_valid'))
 
@@ -1433,6 +1480,8 @@ class CosmoState(Scoped,Base):
 
 class CosmoOperation(Scoped,Base):
     __tablename__='cosmo_operations'
+    # Legacy receipt operations omit the optional opening evidence entirely.
+    __mapper_args__ = {'eager_defaults': False}
     id: Mapped[int]=mapped_column(primary_key=True)
     request_key: Mapped[str]=mapped_column(String(64),unique=True,nullable=False)
     pallet_id: Mapped[int]=mapped_column(ForeignKey('cosmo_pallets.id'),nullable=False,index=True)
@@ -1440,6 +1489,7 @@ class CosmoOperation(Scoped,Base):
     expected_version: Mapped[int]=mapped_column(Integer,nullable=False)
     local: Mapped[str|None]=mapped_column(String(120))
     actual_boxes: Mapped[int|None]=mapped_column(Integer)
+    resolved_lot: Mapped[str|None]=mapped_column(String(120), deferred=True, server_default=FetchedValue())
     decision: Mapped[str|None]=mapped_column(String(20))
     vacated: Mapped[bool]=mapped_column(Boolean,default=False,nullable=False)
     reason: Mapped[str]=mapped_column(Text,nullable=False)
@@ -1449,7 +1499,7 @@ class CosmoOperation(Scoped,Base):
     before_state: Mapped[str]=mapped_column(Text,default='',nullable=False)
     after_state: Mapped[str]=mapped_column(Text,default='',nullable=False)
     created_at: Mapped[datetime]=mapped_column(DateTime,default=now_utc,nullable=False)
-    __table_args__=(CheckConstraint("kind IN ('place','missing','decide','approve')",name='cosmo_operation_valid'),)
+    __table_args__=(CheckConstraint("kind IN ('place','missing','decide','approve','identify')",name='cosmo_operation_valid'),)
 
 class CosmoReview(Scoped,Base):
     __tablename__='cosmo_reviews'

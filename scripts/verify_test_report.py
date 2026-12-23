@@ -24,6 +24,8 @@ REQUIRED_POSTGRES = {
     'test_etapa7.test_article_only_pending_matches_receipt_without_existing_stock',
     'test_cosmopak_opening.test_opening_stock_preview_never_creates_pallets',
     'test_container_receiving.test_container_preview_context_and_no_stock_writes',
+    'test_container_receiving.test_container_registration_is_once_and_preserves_backup',
+    'test_container_receiving.test_container_places_reserves_counts_and_releases_only_on_shipment',
     'test_ddn_contexts.test_context_capacity_and_catalogue_are_resolved_exactly',
     'test_ddn_contexts.test_inventory_scope_clock_and_adjustments_are_isolated',
     'test_ddn_contexts.test_server_and_composite_foreign_keys_refuse_wrong_context',

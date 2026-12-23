@@ -33,6 +33,7 @@ ALCOBRE_DISPATCH_TABLES = {'alcobre_dispatches','alcobre_dispatch_revisions','al
 ALCOBRE_TABLES = {'alcobre_owners','alcobre_zones','alcobre_slots','alcobre_entries','alcobre_reviews','alcobre_actions','alcobre_bobines','alcobre_placements'}
 NKT_INVENTORY_TABLES = {'nkt_inventories','nkt_inventory_checks','nkt_inventory_reviews','nkt_inventory_incidents'}
 NKT_LOADING_TABLES = {'nkt_preparations','nkt_plan_revisions','nkt_operations','nkt_corrections','nkt_stock_events','nkt_documents'}
+CONTAINER_TABLES = {'iberbag_container_receipts', 'iberbag_container_pallets', 'iberbag_container_movements'}
 NKT_RECEIVING_TABLES = {'nkt_receivings','nkt_receiving_reviews','nkt_containers'}
 NKT_TABLES = {'nkt_owners','nkt_entries','nkt_reviews','nkt_pallets'}
 IMPORT_TABLES = {'valmet_import_drafts','valmet_import_revisions','valmet_import_confirmations'}
@@ -76,7 +77,9 @@ def read_data(connection):
     names = set(inspector.get_table_names())
     expected = {t.name for t in TABLES}
     missing = expected - names
-    missing_legacy = missing - PACKING_TABLES - COSMO_TABLES - SHARED_TABLES - CONTEXT_TABLES - PHYSICAL_TABLES - NUMBER_TABLES - VALMET_TABLES - PLANNING_TABLES - SHIPPING_TABLES - CONTROL_TABLES - ROLL_TABLES - IMPORT_TABLES - NKT_TABLES - NKT_RECEIVING_TABLES - NKT_LOADING_TABLES - NKT_INVENTORY_TABLES - ALCOBRE_TABLES - ALCOBRE_DISPATCH_TABLES - ALCOBRE_INVENTORY_TABLES
+    missing_legacy = missing - CONTAINER_TABLES - PACKING_TABLES - COSMO_TABLES - SHARED_TABLES - CONTEXT_TABLES - PHYSICAL_TABLES - NUMBER_TABLES - VALMET_TABLES - PLANNING_TABLES - SHIPPING_TABLES - CONTROL_TABLES - ROLL_TABLES - IMPORT_TABLES - NKT_TABLES - NKT_RECEIVING_TABLES - NKT_LOADING_TABLES - NKT_INVENTORY_TABLES - ALCOBRE_TABLES - ALCOBRE_DISPATCH_TABLES - ALCOBRE_INVENTORY_TABLES
+    if missing & CONTAINER_TABLES not in (set(), CONTAINER_TABLES):
+        raise ValueError('Estrutura Iberbag de contentores incompleta.')
     if missing & PACKING_TABLES not in (set(),PACKING_TABLES):raise ValueError('Estrutura PACKING/física incompleta.')
     if not missing & PACKING_TABLES and missing & COSMO_TABLES:raise ValueError('PACKING sem identidades Cosmopak.')
     if missing & COSMO_TABLES not in (set(),COSMO_TABLES):raise ValueError('Estrutura Cosmopak incompleta.')
@@ -125,7 +128,7 @@ def read_data(connection):
     old_receipts = ('receipt_lines' in missing or 'received_stacked' not in {
         c['name'] for c in inspector.get_columns('receipt_lines')
     })
-    commercial_revisions = {'ddn_0024', 'ddn_0025', REVISION}  # Later revisions change SQL guards, not the table shape.
+    commercial_revisions = {'ddn_0024', 'ddn_0025'} if missing & CONTAINER_TABLES else {REVISION}
     if old_commercial:
         commercial_revisions = {'ddn_0022'}
     elif old_receipts:
@@ -245,7 +248,7 @@ def inventory(data):
         'tables': {name: {'rows': len(rows), 'sha256': fingerprint(rows)} for name, rows in data.items()},
         'stock': {key: len({row[key] for row in stock}) for key in ('artigo', 'lote', 'carga', 'local')},
         'paletes': sum(row['quantidade'] for row in stock),
-        'associacoes_historicas_lote_contraditorias': sum(len({r['artigo'] for name in ('stock','receipt_lines','dispatch_lines','stock_transfers') for r in data[name] if (r.get('context_id',1),r['lote'])==lot})>1 for lot in {(r.get('context_id',1),r['lote']) for name in ('stock','receipt_lines','dispatch_lines','stock_transfers') for r in data[name] if r['lote']}),
+        'associacoes_historicas_lote_contraditorias': sum(len({r['artigo'] for name in ('stock','receipt_lines','dispatch_lines','stock_transfers') for r in data[name] if (r.get('context_id',1),r['lote'])==lot})>1 for lot in {(r.get('context_id',1),r['lote']) for name in ('stock','receipt_lines','dispatch_lines','stock_transfers') for r in data[name]}),
         'cargas_sem_data': sum(row['entrada'] is None for row in data['cargas']),
         'cargas_sem_responsavel': sum(row['funcionario'] is None for row in data['cargas']),
         'locais_acima_capacidade': sum(capacities.get(loc) is not None and qty > capacities[loc] for loc, qty in occupancy.items()),

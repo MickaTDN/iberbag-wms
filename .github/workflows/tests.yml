@@ -109,7 +109,7 @@ jobs:
 
   windows-sqlite:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -120,6 +120,16 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt -r requirements-pwa-test.lock
       - name: Install Chromium for operational PWA tests
         run: python -m playwright install chromium
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.405'
+      - name: Independently reproduce the approved WinSW EXE/config for native tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/build_winsw_candidate.py --work "${{ runner.temp }}/ddn-winsw-build" --output "${{ runner.temp }}/ddn-winsw-approved" --evidence "${{ runner.temp }}/ddn-winsw-evidence"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "DDN_WINSW_CANDIDATE_DIR=${{ runner.temp }}/ddn-winsw-approved" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Verify native Windows backup ACLs including negative cases
         run: python -m pytest -q tests/test_security_hardening.py::test_private_directory_restricts_inheritance_and_refuses_links tests/windows
       - name: Windows SQLite consultation regression

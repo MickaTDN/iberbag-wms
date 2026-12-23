@@ -1,69 +1,64 @@
-# WinSW para a candidata P0 — compilação própria, não aprovada para distribuição
+# DDN WinSW selecionado — compilação própria verificável
 
-Base DDN: 58518d615529b441bfcf1e764de59f40baee0e61 (PR #52). Não altera a
-migração ddn_0027, SCM, contas, ACL, DPAPI, TLS, Caddy ou instalações.
+Base WinSW v2.15.0 commit `944f999ca21ead4f0268f2934c6a704701565bba`.
+O host não é um executável oficial WinSW. Conserva a arquitetura e lógica SCM,
+contas virtuais, ACL, DPAPI, TLS, recuperação e os módulos DDN. YamlDotNet 18.1.2,
+log4net 3.6.0; .NET Framework 4.8 / Windows x64, SDK de build 10.0.405.
 
-## Fonte e reprodução
-Em 23/12/2026 a última release estável oficial do WinSW era 2.15.0, ainda
-com YamlDotNet 8.1.2. A CVE-2026-142212 / GHSA-r5w3-c3gf-w53h é corrigida
-no YamlDotNet 18.1.2. Base upstream:
-https://github.com/winsw/winsw/tree/944f999ca21ead4f0268f2934c6a704701565bba
-(tag v2.15.0). O patch versionado só retargeta .NET Framework 4.8, fixa
-YamlDotNet 18.1.2 e a versão antes flutuante do analisador StyleCop; explicita
-a referência oficial .NET Framework 4.8 em todos os projetos. A receita
-fixa win-x64 e PlatformTarget x64 para impedir divergência de locks pelo SO.
-Conserva o código SCM, XML/YAML, log4net 3.6.0 e ILMerge 3.0.41.
-Os quatro locks NuGet incluem versões exatas e SHA-512 do conteúdo de
-cada dependência direta/transitiva, inclusive compilação e testes.
+## Reprodução e origem
 
-Em Windows x64 descartável atualizado, com .NET Framework 4.8 (ou 4.8.1),
-Git, Python 3.12 e .NET SDK 10.0.405 oficial:
+O lock `windows/components.lock.json` fixa os dois hashes Windows aprovados,
+as cinco assemblies antes da fusão, config de entrada, a receita e quatro locks
+NuGet e a ferramenta `dotnet-ilrepack 2.0.49` (origem, assinatura NuGet, SHA-256/
+SHA-512 do pacote e SHA-256 de todos os ficheiros internos). A receita original
+retém a referência ILMerge apenas como parte inerte do grafo de compilação já
+validado; o target Merge é desativado antes do build e ILMerge nunca é executado.
+O gate de advisories inclui essa dependência, as dependências reais selecionadas
+e os componentes incorporados da ferramenta.
+
+Em Windows x64 descartável com SDK 10.0.405, Python 3.12 e .NET Framework 4.8:
 
 ```powershell
-python scripts/build_winsw_candidate.py --work C:\temp\ddn-winsw-work --output C:\temp\ddn-winsw-result
+python scripts/build_winsw_candidate.py --work C:\temp\ddn-build --output C:\temp\ddn-host --evidence C:\temp\ddn-proof
 ```
 
-As duas pastas têm de ser novas. O script valida o commit exato, aplica o
-patch, restaura os locks em modo fechado (auditoria NuGet ativa, sem
-exceções), compila com opções determinísticas e corre os testes de
-configuração YAML e XML. Regista o SHA-256 do executável ILMerge, patch,
-locks, licenças e resultados em PROVENIENCIA.json. O resultado chama-se
-`WinSW.DDN.SELF-BUILT.NET48.exe`: não é um executável oficial WinSW.
-Uma segunda compilação independente no mesmo ambiente deve confirmar
-se o ILMerge produz bytes idênticos; não assumir reprodutibilidade
-bit a bit apenas pelas opções do compilador. Se não coincidir, bloquear
-a adoção até identificar e resolver a diferença ou aprovar um procedimento
-de compilação/assinatura controlado com hash independente.
+As três pastas devem ser novas. Duas compilações independentes, caminhos
+mapeados, ordem explícita, símbolos portáteis comparados mas não entregues à
+fusão (/ndebug). O tool NuGet é verificado antes de executar, sem privilégios,
+sem token CI e sem opções permissivas/alteração artificial de timestamps/GUIDs.
+Se uma entrada, o config ou algum EXE divergir do outro build **ou do hash
+Windows aprovado**, bloquear; sem nova fixação automática. Não presumir
+igualdade entre sistemas operativos de compilação.
 
-## Licenças
-WinSW e YamlDotNet (MIT), log4net (Apache-2.0) e o respetivo NOTICE são
-incluídos com a receita e evidência da compilação. ILMerge, SDK, referências
-.NET, analisadores e dependências NUnit são ferramentas de compilação/teste;
-não são distribuídos no executável. As versões e hashes estão nos locks.
+O resultado Windows aprovado na experiência isolada 51359193528:
+- EXE: `3e61664e8351883df59f4d1ffa36885dc3a09bee37f5038f4c3cb8562b896627`.
+- Config: `44c1c7db40a19c6dfe9fd9e7b13f33921e1aa4d62f48b4eae5a0b1df6eee8d90`.
+- Evidência original ZIP: `6aff5de911fb778cac3dc94a5f2ee6c0dce671450802d5cbe67cffe44b28e886`.
 
-## Validação e limites
-A execução dirigida 51329392485 (f66e86d) confirmou 74 testes YAML/XML,
-11 testes PDF Windows e 20 verificações de perfil/ACL. A configuração
-da fixture nativa falhou por importação local de os antes de criar
-serviços. Corrigida apenas a importação; a repetição destina-se aos quatro
-testes SCM não executados e à comparação dos binários independentes.
+Inspeção oficial PE/.NET (`System.Reflection.Metadata`) do **EXE Windows**, sem
+carregamento/execução, verifica target net48, conjunto de referências diretas,
+e que os avisos `System.ServiceModel.Internals` e `SMDiagnostics` vêm das
+referências internas da assembly de referência `System.Runtime.Serialization`
+fornecida no pack .NET Framework 4.8, não de referências diretas do EXE.
+Também confirma arquitetura PE x64 e hashes do output. As evidências ficam
+separadas dos binários.
 
-O workflow específico usa Windows Server 2025 descartável e testa o
-binário produzido (não o WinSW antigo) com as três contas virtuais SCM dos
-perfis Test/Prod, recuperação do processo WMS, DPAPI, ACL restritivas,
-negação cruzada, adulteração, permissões excessivas e colisões.
-Não é homologação física Windows 10/11. Nenhum pacote instalável é criado.
-A integração pypdf 7.4.2 é seletiva do PR #45, incluindo limite de 4 MiB,
-regressão Alcobre e verificações de geometria/texto Valmet.
+## Distribuição e proteção
 
-**Bloqueio explícito:** o lock de distribuição, os hashes fixados no
-provisionador e o auditor do WinSW distribuído mantêm-se inalterados.
-A receita candidata não é uma alternativa automática à revisão de
-segurança. O binário antigo continua bloqueado, e o novo só poderá ser
-selecionado após a evidência de testes, revisão das dependências transitivas,
-reprodução e aprovação do hash obtido independentemente. Na próxima
-etapa, atualizar o lock, identificador e hash do provisionador, referências
-do pacote e licenças, auditoria do binário realmente empacotado e a fixture
-de CI normal. Não criar exceções. Pillow 13.0.0 continua vulnerável;
-aguardar release estável oficialmente corrigida antes de validação
-integral e empacotamento dos dois canais.
+O downloader só seleciona o EXE/config produzidos pelas duas compilações e
+validados contra o lock; não existe recurso ao WinSW oficial vulnerável.
+`build_windows_ensemble.py` exige ambos os hashes e a proveniência do commit
+corrente antes de incluir no futuro pacote. O manifesto inclui o EXE, config,
+proveniência, licenças e `BUNDLED.json`. O provisionador e a gestão verificam
+a origem, os três pares com nome de serviço e as ACL protegidas com acesso
+de leitura/execução às identidades SCM. Cada config fica adjacente ao EXE.
+Registos antigos sem a nova prova falham fechados; não há migração automática,
+alteração da GVA, ou adoção de instalações existentes.
+
+Licenças runtime MIT (WinSW/YamlDotNet), Apache-2.0 (log4net/NOTICE), e
+licenças build-only Apache-2.0 (ILRepack/Fasterflect/SourceLink), MIT
+(Cecil/BamlParser); detalhes e hashes da experiência estão em
+`windows/winsw-candidate/ILREPACK-PROVENANCE.json`. As ferramentas de build
+não são distribuídas com a aplicação. O PR permanece Draft: auditoria Pillow,
+CI integrada, empacotamento dos dois canais e homologação física continuam
+condições obrigatórias e não são executados nesta integração dirigida.

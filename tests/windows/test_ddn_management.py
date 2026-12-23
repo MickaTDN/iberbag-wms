@@ -291,17 +291,80 @@ def test_management_native_acl_refuses_user_writable_control_files(tmp_path,unsa
     assert result.returncode==(1 if unsafe else 0)
 
 
-@pytest.mark.parametrize('case',['status','start','stop','restart','forged_gva','gva_dependency','path_mismatch','firewall','existing_rule','health_wrong','certificate_failure'])
-def test_management_simulated_scm_only_starts_verified_ddn_services(tmp_path,case):
-    import hashlib,json
-    deployment=tmp_path/'DDN';deployment.mkdir()
-    binary=deployment/'host.exe';binary.write_bytes(b'FICTITIOUS-NOT-EXECUTABLE')
-    names=['DDNWMS-Test-Postgres','DDNWMS-Test-WMS','DDNWMS-Test-HTTPS']
-    config=deployment/'DDN_SERVICES.json'
-    config.write_text(json.dumps(dict(mode='homologacao',httpsUrl='https://ddn.invalid:8447',services=[dict(name=n,binary=str(binary),sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),imagePath=('"C:\\GVA\\host.exe"' if case=='path_mismatch' else '"'+str(binary)+'" '+n),account='NT SERVICE\\'+n) for n in names])))
-    for path in (deployment,binary,config):
+@pytest.mark.parametrize('case',['approved','source_tampered','source_writable','destination_collision'])
+def test_provisioner_copies_protected_winsw_pair_without_installing(tmp_path,case):
+    from scripts.windows_component_integrity import load_lock,verify_winsw_bundle
+    pin=load_lock()['winsw']
+    approved=verify_winsw_bundle(Path(os.environ['DDN_WINSW_CANDIDATE_DIR']),commit=os.environ['GITHUB_SHA'])
+    source_dir=tmp_path/'components';source_dir.mkdir()
+    target_dir=tmp_path/'services';target_dir.mkdir()
+    source=source_dir/pin['file'];source.write_bytes(approved[pin['file']])
+    companion=source_dir/pin['config_file'];companion.write_bytes(approved[pin['config_file']])
+    target=target_dir/'DDNWMS-Test-WMS.exe';target_config=Path(str(target)+'.config')
+    if case=='source_tampered':companion.write_bytes(b'ALTERED')
+    if case=='destination_collision':target_config.write_bytes(b'EXISTING')
+    for path in [source_dir,target_dir,source,companion]+([target_config] if target_config.exists() else []):
         for args in [('/inheritance:r',),('/grant:r','*S-1-5-32-544:(F)','*S-1-5-18:(F)'),('/setowner','*S-1-5-32-544')]:
             assert subprocess.run(['icacls',str(path),*args],capture_output=True).returncode==0
+    if case=='source_writable':
+        assert subprocess.run(['icacls',str(companion),'/grant','*S-1-1-0:(M)'],capture_output=True).returncode==0
+    code=load_ps_functions('gestao.ps1','Assert-Protected','Get-DDNWinSWPins','Assert-DDNWinSWPair')
+    code+=load_ps_functions('provisionar_servicos.ps1','Stop-DDNInstall','Copy-DDNWinSWPair')
+    code+='. '+quote(ROOT/'windows/segredo_servico.ps1')+';'
+    code+='Copy-DDNWinSWPair '+quote(source)+' '+quote(target)+';Assert-DDNWinSWPair '+quote(target)+';'
+    result=run_ps(code)
+    assert result.returncode==(0 if case=='approved' else 1),result.stderr.decode(errors='replace')
+    if case=='approved':
+        assert target.read_bytes()==approved[pin['file']] and target_config.read_bytes()==approved[pin['config_file']]
+    else:
+        assert not target.exists()
+        if case=='destination_collision':assert target_config.read_bytes()==b'EXISTING'
+        else:assert not target_config.exists()
+
+
+@pytest.mark.parametrize('case',['status','start','stop','restart','forged_gva','gva_dependency','path_mismatch','firewall','existing_rule','health_wrong','certificate_failure',
+                                  'tampered_exe','tampered_config','missing_config','writable_config','writable_exe','registry_config_hash','original_config','original_exe','config_link','wrong_copy'])
+def test_management_simulated_scm_only_starts_verified_ddn_services(tmp_path,case):
+    import hashlib,json
+    from scripts.windows_component_integrity import load_lock,verify_winsw_bundle
+    pin=load_lock()['winsw']
+    checked=verify_winsw_bundle(Path(os.environ['DDN_WINSW_CANDIDATE_DIR']),commit=os.environ['GITHUB_SHA'])
+    deployment=tmp_path/'DDN';deployment.mkdir()
+    components=deployment/'components';components.mkdir()
+    services=deployment/'services';services.mkdir()
+    source=components/pin['file'];source.write_bytes(checked[pin['file']])
+    source_config=components/pin['config_file'];source_config.write_bytes(checked[pin['config_file']])
+    names=['DDNWMS-Test-Postgres','DDNWMS-Test-WMS','DDNWMS-Test-HTTPS']
+    entries=[];files={str(source):pin['sha256'],str(source_config):pin['config_sha256']}
+    paths=[deployment,components,services,source,source_config]
+    for name in names:
+        binary=services/(name+'.exe');binary.write_bytes(checked[pin['file']])
+        sidecar=Path(str(binary)+'.config');sidecar.write_bytes(checked[pin['config_file']])
+        paths.extend([binary,sidecar]);files[str(binary)]=pin['sha256'];files[str(sidecar)]=pin['config_sha256']
+        entries.append(dict(name=name,binary=str(binary),sha256=pin['sha256'],config=str(sidecar),config_sha256=pin['config_sha256'],
+                        imagePath=('"C:\\GVA\\host.exe"' if case=='path_mismatch' else '"'+str(binary)+'"'),account='NT SERVICE\\'+name))
+    binary=services/(names[-1]+'.exe')
+    sidecar=Path(str(binary)+'.config')
+    if case=='registry_config_hash':entries[-1]['config_sha256']='a'*64
+    if case=='wrong_copy':entries[-1]['binary']=entries[0]['binary'];entries[-1]['config']=entries[0]['config']
+    config=deployment/'DDN_SERVICES.json'
+    config.write_text(json.dumps(dict(mode='homologacao',httpsUrl='https://ddn.invalid:8447',services=entries,files=files)))
+    paths.append(config)
+    # Mutations are made before ACL hardening, except explicit permissive ACL/link cases.
+    if case=='tampered_exe':binary.write_bytes(b'FICTITIOUS-NOT-EXECUTABLE')
+    if case=='tampered_config':sidecar.write_bytes(b'ALTERED')
+    if case=='original_config':source_config.write_bytes(b'ALTERED')
+    if case=='original_exe':source.write_bytes(b'ALTERED')
+    if case=='missing_config':sidecar.unlink();paths.remove(sidecar)
+    for path in paths:
+        for args in [('/inheritance:r',),('/grant:r','*S-1-5-32-544:(F)','*S-1-5-18:(F)'),('/setowner','*S-1-5-32-544')]:
+            assert subprocess.run(['icacls',str(path),*args],capture_output=True).returncode==0
+    if case in ('writable_config','writable_exe'):
+        target=sidecar if case=='writable_config' else binary
+        assert subprocess.run(['icacls',str(target),'/grant','*S-1-1-0:(M)'],capture_output=True).returncode==0
+    if case=='config_link':
+        # The approved same-byte hardlink is still not an independent protected copy.
+        sidecar.unlink();os.link(source_config,sidecar)
     log=tmp_path/'called.txt'
     prefix='$fixture=Get-Content -Raw '+quote(config)+'|ConvertFrom-Json;$log='+quote(log)+';$forged='+('$true' if case=='forged_gva' else '$false')+';$external='+('$true' if case=='gva_dependency' else '$false')+';'
     prefix+='$mode='+quote(case)+';'
@@ -330,7 +393,7 @@ function New-NetFirewallRule($Name,$DisplayName,$Direction,$Action,$Protocol,$Lo
 '''
     action='Firewall' if case in ('firewall','existing_rule','health_wrong','certificate_failure') else (case.capitalize() if case in ('status','start','stop','restart') else 'Start')
     result=run_ps(prefix+mocks+';$env:PSModulePath='+quote(tmp_path/'untrusted-modules')+';& '+quote(ROOT/'windows/gestao.ps1')+' -Action '+action+' -Configuration '+quote(config))
-    assert result.returncode==(1 if case in ('forged_gva','gva_dependency','path_mismatch','existing_rule','health_wrong','certificate_failure') else 0),result.stderr.decode(errors='replace')
+    assert result.returncode==(1 if case in ('forged_gva','gva_dependency','path_mismatch','existing_rule','health_wrong','certificate_failure','tampered_exe','tampered_config','missing_config','writable_config','writable_exe','registry_config_hash','original_config','original_exe','config_link','wrong_copy') else 0),result.stderr.decode(errors='replace')
     if case=='firewall':
         assert json.loads(log.read_text(encoding='utf-8-sig'))==dict(name='DDNWMS-Test-HTTPS',direction='Inbound',action='Allow',protocol='TCP',port=8447,remote='LocalSubnet',profile='Private',program=str(binary))
     else:

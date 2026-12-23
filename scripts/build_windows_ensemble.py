@@ -13,6 +13,36 @@ WIN11 = 'windows11'
 WIN10_SYNTHETIC = 'windows10-synthetic'
 CHANNELS = (WIN11, WIN10_SYNTHETIC)
 
+try:
+    from scripts.windows_component_integrity import load_lock, read_regular, verify_winsw_bundle
+except ModuleNotFoundError:
+    from windows_component_integrity import load_lock, read_regular, verify_winsw_bundle
+
+
+def component_files(components, commit):
+    lock=load_lock()
+    selected=verify_winsw_bundle(components,commit=commit)
+    files={'components/'+name:data for name,data in selected.items()}
+    caddy=read_regular(Path(components)/lock['caddy']['file'])
+    if hashlib.sha256(caddy).hexdigest()!=lock['caddy']['sha256']:
+        raise ValueError('Caddy component hash differs')
+    from io import BytesIO
+    with zipfile.ZipFile(BytesIO(caddy)) as z:
+        files['components/caddy.exe']=z.read('caddy.exe')
+        for name in z.namelist():
+            if Path(name).name.lower() in ('license','license.txt'):
+                files['components/Caddy-LICENSE.txt']=z.read(name)
+    w=lock['winsw']
+    files['components/BUNDLED.json']=json.dumps({
+        'caddy_sha256':hashlib.sha256(files['components/caddy.exe']).hexdigest(),
+        'caddy_version':lock['caddy']['version'],'winsw_kind':w['kind'],
+        'winsw_file':w['file'],'winsw_sha256':w['sha256'],
+        'winsw_config_file':w['config_file'],'winsw_config_sha256':w['config_sha256'],
+        'winsw_provenance_file':w['provenance_file'],
+        'winsw_provenance_sha256':hashlib.sha256(selected[w['provenance_file']]).hexdigest()
+    },sort_keys=True).encode()
+    return files
+
 
 def build(wheels, output, components=None, *, channel=WIN11):
     if channel not in CHANNELS:
@@ -30,7 +60,13 @@ def build(wheels, output, components=None, *, channel=WIN11):
                         'requirements-prod.lock', 'windows/assistente.py', 'windows/import_postgres.py', 'windows/postgres_preflight.py', 'windows/service_bootstrap.py', 'windows/components.lock.json', 'windows/WinSW-LICENSE.txt', 'windows/THIRD_PARTY_NOTICES.txt', 'windows/segredo_servico.ps1', 'windows/provisionar_servicos.ps1', 'windows/INSTALAR_DDN_ENSAIO.bat', 'windows/GESTAO_DDN.bat', 'windows/gestao.ps1', 'windows/renovar_crl.ps1', 'windows/gestao_launcher.ps1', 'windows/atalho_assistente.ps1',
                         'docs/DDN_PROVISIONAMENTO_ASSISTIDO.md', 'docs/SCM_E_CREDENCIAIS_WINDOWS.md', 'docs/DDN_PRODUCAO_ESCRITORIO.md', 'docs/HOMOLOGACAO_VM_CURTA.md',
                         'docs/INSTALADOR_DDN_ENSAIO.md', 'docs/INSTALACAO_WINDOWS.md', 'docs/PWA_OPERADORES.md',
-                        'docs/HOMOLOGACAO_IBERBAG_COSMOPAK.md', 'docs/COSMOPAK_STOCK_INICIAL.md')):
+                        'docs/HOMOLOGACAO_IBERBAG_COSMOPAK.md', 'docs/COSMOPAK_STOCK_INICIAL.md',
+                        'docs/DDN_WINSW_CANDIDATA.md',
+                        'windows/winsw-candidate/WINSW-LICENSE.txt','windows/winsw-candidate/YAMLDOTNET-LICENSE.txt',
+                        'windows/winsw-candidate/LOG4NET-LICENSE.txt','windows/winsw-candidate/LOG4NET-NOTICE.txt',
+                        'windows/winsw-candidate/upstream.patch','windows/winsw-candidate/locks/WinSW.json',
+                        'windows/winsw-candidate/locks/WinSW.Core.json','windows/winsw-candidate/locks/WinSW.Plugins.json',
+                        'windows/winsw-candidate/locks/WinSW.Tests.json','windows/winsw-candidate/ILREPACK-PROVENANCE.json')):
             if (ROOT / p).is_symlink(): raise ValueError('Symlink in package')
             target = p.name if name.endswith('.bat') else name
             files[target] = (ROOT / p).read_bytes()
@@ -39,16 +75,7 @@ def build(wheels, output, components=None, *, channel=WIN11):
         files['wheels/' + p.name] = p.read_bytes()
     if not any(n.startswith('wheels/') for n in files): raise ValueError('Missing wheels')
     if components is not None:
-        lock=json.loads((ROOT/'windows/components.lock.json').read_text())
-        for entry in lock.values():
-            if hashlib.sha256((Path(components)/entry['file']).read_bytes()).hexdigest()!=entry['sha256']:
-                raise ValueError('Component hash differs')
-        files['components/WinSW.NET462.exe']=(Path(components)/lock['winsw']['file']).read_bytes()
-        with zipfile.ZipFile(Path(components)/lock['caddy']['file']) as z:
-            files['components/caddy.exe']=z.read('caddy.exe')
-            for name in z.namelist():
-                if Path(name).name.lower() in ('license','license.txt'):files['components/Caddy-LICENSE.txt']=z.read(name)
-        files['components/BUNDLED.json']=json.dumps({'caddy_sha256':hashlib.sha256(files['components/caddy.exe']).hexdigest(),'caddy_version':lock['caddy']['version'],'winsw_sha256':lock['winsw']['sha256']}).encode()
+        files.update(component_files(components,commit))
     files['DDN_ENSAIO.json'] = json.dumps(dict(database='ddn_wms_ensaio_test',user='ddn_wms_runtime',postgres=55433,http=8100,https=8447)).encode()
     files['LEIA-ME_DDN_ENSAIO.txt'] = (ROOT / 'docs/INSTALADOR_DDN_ENSAIO.md').read_bytes()
     files['PROCEDIMENTO_TECNICO_DDN.txt'] = (ROOT / 'docs/SCM_E_CREDENCIAIS_WINDOWS.md').read_bytes()

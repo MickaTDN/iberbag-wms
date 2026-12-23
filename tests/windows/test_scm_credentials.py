@@ -3,11 +3,11 @@
 Only the three DDN names, absent at fixture entry, may be created/deleted. No PG
 cluster, existing service, certificate store or firewall is changed by this test.
 """
-import base64,hashlib,json,os,secrets,shutil,subprocess,time,uuid,urllib.request
+import base64,hashlib,json,os,secrets,shutil,subprocess,time,uuid
 from pathlib import Path
 import pytest
 ROOT=Path(__file__).resolve().parents[2]
-HASH='e139f9c1dec5c87a0f51a01668b6cc819286c26b8d26c21c6a2ac128993496c6'
+from scripts.windows_component_integrity import load_lock, verify_winsw_bundle
 
 
 def quote(path):return "'"+str(path).replace("'","''")+"'"
@@ -44,27 +44,13 @@ def scm(tmp_path_factory, request):
     root=tmp_path_factory.mktemp('DDN-SCM-'+uuid.uuid4().hex)
     # Refuse to touch ANY resource already present, even if its name looks DDN.
     expect("foreach($n in @("+','.join(quote(n) for n in names)+")){if(Get-Service -Name $n -ErrorAction SilentlyContinue){exit 9}}")
-    candidate = os.environ.get('DDN_WINSW_CANDIDATE_DIR')
-    if candidate:
-        from scripts.build_winsw_candidate import ARTIFACT, COMMIT, SDK, RUNTIME
-        path = Path(candidate)
-        proof = json.loads((path/'PROVENIENCIA.json').read_text(encoding='utf-8'))
-        assert proof['kind'] == 'DDN self-built WinSW candidate; NOT RELEASE APPROVED'
-        assert proof['source_commit'] == COMMIT and proof['sdk'] == SDK
-        assert proof['runtime_dependencies'] == RUNTIME and proof['target'] == 'net48'
-        assert proof['architecture'] == 'win-x64'
-        assert proof['artifact'] == ARTIFACT and proof['config_tests'] > 0
-        assert proof['ddn_commit'] == os.environ.get('GITHUB_SHA')
-        assert os.environ.get('GITHUB_ACTIONS') == 'true'
-        binary = (path/ARTIFACT).read_bytes()
-        assert 0 < len(binary) <= 2*1024*1024
-        assert hashlib.sha256(binary).hexdigest() == proof['artifact_sha256']
-        # Only the disposable test fixture can consume the unapproved binary.
-        # Neither the production provisioner nor the package accepts it.
-    else:
-        url='https://github.com/winsw/winsw/releases/download/v2.13.0/WinSW.NET462.exe_Release'
-        with urllib.request.urlopen(url,timeout=45) as response:binary=response.read(2*1024*1024)
-        assert hashlib.sha256(binary).hexdigest()==HASH
+    # Only the independently reproduced, reviewed pair; no old host fallback.
+    assert os.environ.get('GITHUB_ACTIONS') == 'true'
+    candidate = Path(os.environ['DDN_WINSW_CANDIDATE_DIR'])
+    pin=load_lock()['winsw']
+    approved=verify_winsw_bundle(candidate,commit=os.environ['GITHUB_SHA'])
+    binary=approved[pin['file']]
+    config=approved[pin['config_file']]
     module=root/'segredo_servico.ps1';shutil.copyfile(ROOT/'windows/segredo_servico.ps1',module)
     shutil.copyfile(ROOT/'iberbag/windows_credentials.py',root/'credentials_native.py')
     secret=root/'private/runtime.dpapi';secret.parent.mkdir()
@@ -74,6 +60,7 @@ def scm(tmp_path_factory, request):
     try:
         for name in names:
             exe=root/(name+'.exe');exe.write_bytes(binary)
+            (root/(name+'.exe.config')).write_bytes(config)
             child=root/(name+'.py');output=root/(name+'.result');output.write_text('')
             child.write_text("import hashlib,time,sys\nfrom pathlib import Path\nsys.path.insert(0,str(Path(__file__).parent))\nfrom credentials_native import read_secret\ntry:\n b=read_secret("+repr(str(secret))+", production="+repr(production)+");r='OK' if hashlib.sha256(b).hexdigest()=="+repr(digest)+" else 'BADHASH'\nexcept Exception:r='DENIED'\nPath("+repr(str(output))+").write_text(r)\ntime.sleep(120)\n",encoding='utf-8')
             xml=root/(name+'.xml')

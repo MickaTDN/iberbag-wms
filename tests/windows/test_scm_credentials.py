@@ -79,7 +79,6 @@ def scm(tmp_path_factory, request):
             xml=root/(name+'.xml')
             import xml.etree.ElementTree as ET
             tree=ET.Element('service')
-            import os
             values={'id':name,'name':name,'description':'Fictitious DDN virtual service credential test','executable':__import__('sys').executable,'arguments':'-I -B "'+str(child)+'"','startmode':'Automatic','stoptimeout':'10 sec','logpath':str(root/(name+'-logs'))}
             for key,value in values.items():ET.SubElement(tree,key).text=value
             account=ET.SubElement(tree,'serviceaccount')

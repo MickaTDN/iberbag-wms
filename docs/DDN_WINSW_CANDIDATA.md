@@ -42,6 +42,12 @@ incluídos com a receita e evidência da compilação. ILMerge, SDK, referência
 não são distribuídos no executável. As versões e hashes estão nos locks.
 
 ## Validação e limites
+A execução dirigida 51329392485 (f66e86d) confirmou 74 testes YAML/XML,
+11 testes PDF Windows e 20 verificações de perfil/ACL. A configuração
+da fixture nativa falhou por importação local de os antes de criar
+serviços. Corrigida apenas a importação; a repetição destina-se aos quatro
+testes SCM não executados e à comparação dos binários independentes.
+
 O workflow específico usa Windows Server 2025 descartável e testa o
 binário produzido (não o WinSW antigo) com as três contas virtuais SCM dos
 perfis Test/Prod, recuperação do processo WMS, DPAPI, ACL restritivas,

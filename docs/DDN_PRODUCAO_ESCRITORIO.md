@@ -92,7 +92,10 @@ partilhado antes de movimentar stock.
   ([GHSA-vxwm-8m4v-3m2w](https://github.com/advisories/GHSA-vxwm-8m4v-3m2w)).
   A correção em revisão autónoma precisa de aprovação e regressões na
   candidata. Manter a validação de limites PDF de Alcobre.
-- A carga inicial Cosmopak exige uma amostra anonimizada com identificação
-  por palete e mapeamento de caixas e posições. O circuito Iberbag de
-  contentores por medidas exige os critérios operacionais aprovados para
-  entrada e saída das paletes completas, incompletas e mistas.
+- Para Cosmopak, conferir no armazém as posições individuais abreviadas como
+  corredor e andar, os lotes por identificar, as caixas que exigem comprovativo
+  e os valores reais da coluna Inc. nas entradas. O inventário de abertura
+  conserva as paletes sem identificação suficiente fora da expedição automática.
+- No circuito Iberbag por contentor, homologar a descarga de medida única ou
+  mista, posições individuais, FIFO por medida e tipo, inventário e libertação
+  da posição após expedição confirmada.

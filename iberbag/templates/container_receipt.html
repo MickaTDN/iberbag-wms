@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block crumb %}Entradas / Contentor por medidas{% endblock %}
+{% block content %}
+<h1>Pré-visualizar descarga de contentor</h1>
+<form class="panel" method="post" action="/receipts/container/preview">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="context_id" value="{{ active_context_id }}">
+<label>Referência de origem <input name="reference" maxlength="120" required value="{{ submitted.get('reference','') }}"></label>
+<label>Uma medida por palete, com uma linha no formato medida;tipo;número de paletes
+<textarea name="single_measure" rows="5" placeholder="MEDIDA A;completa;10">{{ submitted.get('single_measure','') }}</textarea></label>
+<label>Uma palete mista por linha, com a quantidade de caixas de cada medida
+<textarea name="mixed" rows="5" placeholder="MEDIDA A=15;MEDIDA B=20">{{ submitted.get('mixed','') }}</textarea></label>
+<button class="btn">Pré-visualizar sem gravar</button>
+</form>
+{% if report %}
+<h2>{{ report.reference }}</h2>
+<p>{{ report.totals.completa or 0 }} completas · {{ report.totals.incompleta or 0 }} incompletas · {{ report.totals.mista or 0 }} mistas · {{ report.physical }} paletes físicas</p>
+<table><thead><tr><th>Tipo</th><th>Medidas e caixas</th></tr></thead><tbody>
+{% for pallet in report.pallets %}<tr><td>{{ pallet.kind }}</td><td>{% for component in pallet.components %}{{ component.measure }}{% if component.boxes is not none %} · {{ component.boxes }} caixas{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+{% endblock %}

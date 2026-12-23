@@ -71,6 +71,33 @@ def new_receipt(request: Request, db: Session = Depends(database)):
         lines=[], request_key=secrets.token_hex(16)))
 
 
+@router.get('/receipts/container')
+def container_receipt(request: Request, db: Session=Depends(database)):
+    from .stacked import enabled
+
+    user, sess = identity(request, db)
+    if not user:
+        return redirect('/login')
+    if not enabled(db):
+        raise HTTPException(403, 'A entrada por contentor é exclusiva de Iberbag/Ovar.')
+    return render(request, 'container_receipt.html', context(request, user, sess, report=None, submitted={}))
+
+
+@router.post('/receipts/container/preview')
+def container_preview(request: Request, data: dict=Depends(receiving_form), db: Session=Depends(database)):
+    from .container_receiving import preview
+    from .stacked import enabled
+
+    user, sess = form_actor(request, db, data, operational=False)
+    if not enabled(db):
+        raise HTTPException(403, 'A entrada por contentor é exclusiva de Iberbag/Ovar.')
+    try:
+        report = preview(data.get('reference'), data.get('single_measure', ''), data.get('mixed', ''))
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
+    return render(request, 'container_receipt.html', context(request, user, sess, report=report, submitted=data))
+
+
 @router.get('/receipts/{receipt_id}/edit')
 def edit_receipt(receipt_id: int, request: Request, db: Session = Depends(database)):
     user, sess = identity(request, db)

@@ -72,6 +72,7 @@ def test_opening_stock_preview_never_creates_pallets(restricted_web, role, conte
 
 
 def test_opening_box_suggestions_use_confirmed_same_type_history(restricted_web):
+    from iberbag.transfer import archive_inventory, inventory, read_data
     from test_cosmopak import activate, confirm, place, plan, review, scoped, units
 
     _, owner, engine, _, accounts, _ = restricted_web
@@ -95,6 +96,13 @@ def test_opening_box_suggestions_use_confirmed_same_type_history(restricted_web)
         assert {(item['lot'], item['boxes'], item['reception']) for item in pallet['suggestions']} == {
             ('L1', 40, reception), ('L2', 50, reception),
         }
+    with owner.connect() as conn:
+        original_data = read_data(conn)
+        assert original_data['cosmo_operations']
+        for operation in original_data['cosmo_operations']:
+            assert operation.pop('resolved_lot') is None
+        original_inventory = inventory(original_data)
+        assert archive_inventory(conn, original_inventory) == original_inventory
 
 
 def test_opening_registration_allocates_ids_and_holds_only_proven_slots(restricted_web, pg_databases, tmp_path):

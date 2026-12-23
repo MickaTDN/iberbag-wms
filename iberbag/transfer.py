@@ -125,7 +125,10 @@ def read_data(connection):
     old_receipts = ('receipt_lines' in missing or 'received_stacked' not in {
         c['name'] for c in inspector.get_columns('receipt_lines')
     })
-    commercial_revisions = {'ddn_0024', 'ddn_0025', REVISION}
+    has_opening = 'cosmo_operations' in names and any(
+        column['name'] == 'resolved_lot' for column in inspector.get_columns('cosmo_operations')
+    )
+    commercial_revisions = {REVISION} if has_opening else {'ddn_0024', 'ddn_0025'}
     if old_commercial:
         commercial_revisions = {'ddn_0022'}
     elif old_receipts:
@@ -269,7 +272,7 @@ def archive_inventory(connection, expected):
     # historical table digest. Never conceal pairs, new PDFs or typed preparations.
     pre_context_schema = not inspect(connection).has_table('storage_contexts')
     additive_defaults = {**STACKED_DEFAULTS, 'commercial_preparations': {'carrier': None, 'loading_date': None},
-                         'receipt_lines': {'received_stacked': False}}
+                         'receipt_lines': {'received_stacked': False}, 'cosmo_operations': {'resolved_lot': None}}
     for name, defaults in additive_defaults.items():
         old = expected.get('tables', {}).get(name)
         if old and fingerprint(data[name]) != old['sha256']:

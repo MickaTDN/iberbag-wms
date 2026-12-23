@@ -24,12 +24,13 @@
 <label>Data de carregamento <input type="date" name="loading_date" required value="{{ commercial.loading_date or '' if commercial else '' }}"></label>
 <datalist id="known-lots">{% for option in lot_options %}<option value="{{ option.lote }}" data-article="{{ option.artigo or "" }}" data-normal="{{ option.normal }}" data-stacked="{{ option.stacked }}">{{ option.label }}</option>{% endfor %}</datalist>
 <div class="table-wrap">
-<table><thead><tr>{% if channel=='mercadona' %}<th>Destino</th>{% endif %}<th>Lote</th>{% if channel=='mercadona' %}<th>Artigo</th><th>Paletes pedidas / disponíveis</th><th>Estado</th>{% else %}<th>N.º de paletes</th>{% endif %}{% if stacked_enabled %}<th>Sobrepostas</th>{% endif %}<th>Ações</th></tr></thead>
+<table><thead><tr>{% if channel=='mercadona' %}<th>Destino</th>{% endif %}<th>Lote</th>{% if stacked_enabled %}<th>Artigo sem lote</th>{% endif %}{% if channel=='mercadona' %}<th>Artigo</th><th>Paletes pedidas / disponíveis</th><th>Estado</th>{% else %}<th>N.º de paletes</th>{% endif %}{% if stacked_enabled %}<th>Sobrepostas</th>{% endif %}<th>Ações</th></tr></thead>
 <tbody id="dispatch-lines">
 {% for i in range(20) %}{% set line = lines[i] if i < lines|length else none %}
 <tr>
 {% if channel=='mercadona' %}<td><select name="destination_{{ i }}" aria-label="Destino {{ i+1 }}"><option value="">Escolher destino</option>{% for d in destinations %}<option value="{{ d.name }}" {{ 'selected' if line and line.destination==d.name else '' }}>{{ d.name }}</option>{% endfor %}</select></td>{% endif %}
 <td><input name="lote_{{ i }}" list="known-lots" aria-label="Lote {{ i+1 }}" maxlength="120" value="{{ line.lote if line else '' }}"></td>
+{% if stacked_enabled %}<td><input name="artigo_sem_lote_{{ i }}" aria-label="Artigo sem lote {{ i+1 }}" maxlength="120" value="{{ line.artigo if line and not line.lote else '' }}"></td>{% endif %}
 {% if channel=='mercadona' %}<td class="lot-article">—</td>{% endif %}
 <td><input name="quantidade_{{ i }}" aria-label="Paletes {{ i+1 }}" type="number" min="1" step="1" max="2147483647" value="{{ line.quantidade if line else '' }}">{% if channel=='mercadona' %} / <span class="line-available">—</span>{% endif %}</td>
 {% if channel=='mercadona' %}<td><span class="pill line-status">—</span></td>{% endif %}

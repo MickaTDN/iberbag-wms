@@ -55,7 +55,9 @@ def receipts(request: Request, page: int = 1, db: Session = Depends(database)):
     if not user:
         return redirect('/login')
     page = max(1, page)
-    query = select(Receipt).where(or_(Receipt.status == 'confirmed', Receipt.created_by == user.id))
+    query = select(Receipt)
+    if user.role != 'admin':
+        query = query.where(or_(Receipt.status == 'confirmed', Receipt.created_by == user.id))
     count = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(Receipt.id.desc()).offset((page - 1) * 50).limit(50)).all()
     return render(request, 'receipts.html', context(request, user, sess, rows=rows,
@@ -105,7 +107,7 @@ def receipt_detail(receipt_id: int, request: Request, db: Session = Depends(data
     if not user:
         return redirect('/login')
     receipt = db.get(Receipt, receipt_id)
-    if not receipt or (receipt.status == 'draft' and receipt.created_by != user.id):
+    if not receipt or (receipt.status == 'draft' and receipt.created_by != user.id and user.role != 'admin'):
         raise HTTPException(404, 'Entrada não encontrada.')
     lines = db.scalars(select(ReceiptLine).where(ReceiptLine.receipt_id == receipt.id).order_by(ReceiptLine.id)).all()
     events = db.scalars(select(Putaway).join(ReceiptLine).where(ReceiptLine.receipt_id == receipt.id,
@@ -122,7 +124,9 @@ def receipt_detail(receipt_id: int, request: Request, db: Session = Depends(data
 def confirm_receipt(receipt_id: int, request: Request, data: dict = Depends(receiving_form), db: Session = Depends(database)):
     user, sess = form_actor(request, db, data)
     try:
-        service.confirm_receipt(db, user.id, receipt_id, integer(data.get('version')))
+        choices = {integer(name.removeprefix('pending_order_')): integer(value)
+                   for name, value in data.items() if name.startswith('pending_order_') and value}
+        service.confirm_receipt(db, user.id, receipt_id, integer(data.get('version')), choices)
         return redirect(f'/receipts/{receipt_id}')
     except service.ReceivingError as error:
         return failure(request, user, sess, error)

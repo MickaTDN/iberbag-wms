@@ -268,3 +268,15 @@ Regra Iberbag/Ovar atual: consultar [Paletes sobrepostas](IBERBAG_PALETES_SOBREP
 O tipo integra a identidade do saldo; a seleção FIFO não mistura tipos e os
 formulários atuais bloqueiam stock insuficiente do tipo escolhido. Os pendentes e
 os documentos históricos permanecem preservados.
+
+## Pendentes Iberbag por artigo sem lote
+
+Na preparação de escritório, indicar o lote conhecido ou preencher **Artigo
+sem lote** para material a receber. Uma linha por artigo entra nos pendentes
+por inteiro mesmo que já exista saldo do artigo. A guia A4 indica «A receber».
+A confirmação da receção mantém primeiro o tratamento existente de pendentes
+por lote e tipo. Para o restante, atribui automaticamente quando há uma única
+encomenda compatível. Com várias, o Administrador abre a entrada em rascunho e
+seleciona uma encomenda por linha. Confirmar só depois de conferir o destino.
+Os excedentes seguem para arrumação normal e os restantes pendentes ficam em
+aberto. O registo liga encomenda, linha de receção, lote real e quantidades.

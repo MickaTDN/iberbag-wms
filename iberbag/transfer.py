@@ -125,7 +125,7 @@ def read_data(connection):
     old_receipts = ('receipt_lines' in missing or 'received_stacked' not in {
         c['name'] for c in inspector.get_columns('receipt_lines')
     })
-    commercial_revisions = {'ddn_0024', REVISION}  # ddn_0025 only replaces a function.
+    commercial_revisions = {'ddn_0024', 'ddn_0025', REVISION}  # Later revisions change SQL guards, not the table shape.
     if old_commercial:
         commercial_revisions = {'ddn_0022'}
     elif old_receipts:
@@ -245,7 +245,7 @@ def inventory(data):
         'tables': {name: {'rows': len(rows), 'sha256': fingerprint(rows)} for name, rows in data.items()},
         'stock': {key: len({row[key] for row in stock}) for key in ('artigo', 'lote', 'carga', 'local')},
         'paletes': sum(row['quantidade'] for row in stock),
-        'associacoes_historicas_lote_contraditorias': sum(len({r['artigo'] for name in ('stock','receipt_lines','dispatch_lines','stock_transfers') for r in data[name] if (r.get('context_id',1),r['lote'])==lot})>1 for lot in {(r.get('context_id',1),r['lote']) for name in ('stock','receipt_lines','dispatch_lines','stock_transfers') for r in data[name]}),
+        'associacoes_historicas_lote_contraditorias': sum(len({r['artigo'] for name in ('stock','receipt_lines','dispatch_lines','stock_transfers') for r in data[name] if (r.get('context_id',1),r['lote'])==lot})>1 for lot in {(r.get('context_id',1),r['lote']) for name in ('stock','receipt_lines','dispatch_lines','stock_transfers') for r in data[name] if r['lote']}),
         'cargas_sem_data': sum(row['entrada'] is None for row in data['cargas']),
         'cargas_sem_responsavel': sum(row['funcionario'] is None for row in data['cargas']),
         'locais_acima_capacidade': sum(capacities.get(loc) is not None and qty > capacities[loc] for loc, qty in occupancy.items()),

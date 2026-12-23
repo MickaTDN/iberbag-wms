@@ -5,8 +5,8 @@ from fastapi.responses import Response
 from sqlalchemy import select,func
 from .app import database,identity,render,context,redirect
 from .receiving_routes import form_actor,receiving_form,failure,integer
-from .valmet_import_upload import named_upload_form
-from . import cosmopak as service,physical_locations
+from .valmet_import_upload import named_upload_form, parse_upload
+from . import cosmopak as service, cosmopak_opening, physical_locations
 from .database import Receipt
 from .database import CosmoReception as Reception,CosmoPallet as Pallet,CosmoState as State,CosmoReview as Review,CosmoOperation as Operation
 router=APIRouter()
@@ -21,14 +21,23 @@ def access(request,db,data=None,admin=False):
 @router.get('/cosmopak/opening-stock')
 def opening_stock(request: Request, db=Depends(database)):
     user, sess = access(request, db, admin=True)
+    batch = cosmopak_opening.opening_record(db)
+    if batch is not None:
+        report = json.loads(batch.report)
+        pallets = service.pallets(db, batch.id)
+        hints = {(unit["row"], unit["ordinal"]): unit["source_location"] for unit in report["units"]}
+    else:
+        report = None
+        pallets = []
+        hints = {}
     return render(request, 'cosmopak_opening_stock.html', context(
-        request, user, sess, key=secrets.token_hex(16), report=None))
+        request, user, sess, key=secrets.token_hex(16), report=report, batch=batch, pallets=pallets, hints=hints,
+        placement_keys={p.id:secrets.token_hex(16) for p,_ in pallets},
+        reconcile_keys={p.id:secrets.token_hex(16) for p,_ in pallets}))
 
 
 @router.post('/cosmopak/opening-stock/preview')
 def opening_stock_preview(request: Request, data: dict=Depends(named_upload_form), db=Depends(database)):
-    from . import cosmopak_opening
-
     access(request, db, data, admin=True)
     db.rollback()
     try:
@@ -45,10 +54,57 @@ def opening_stock_preview(request: Request, data: dict=Depends(named_upload_form
         request, user, sess, key=secrets.token_hex(16), report=report))
 
 
+async def opening_registration_form(request: Request):
+    return await parse_upload(request, filename=True, extra_fields=('sha256', 'evidence'))
+
+
+@router.post('/cosmopak/opening-stock/register')
+def opening_stock_register(request: Request, data: dict=Depends(opening_registration_form), db=Depends(database)):
+    access(request, db, data, admin=True)
+    db.rollback()
+    try:
+        report = cosmopak_opening.preview(data['excel'])
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    user, sess = access(request, db, data, admin=True)
+    try:
+        cosmopak_opening.register(db, user.id, data['request_key'], data['excel'], data['source_name'],
+                                 report, data['sha256'], data['evidence'])
+        return redirect('/cosmopak/opening-stock')
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
+
+
+@router.post('/cosmopak/opening-stock/pallets/{ident}/place')
+def opening_stock_place(ident: int, request: Request, data: dict=Depends(receiving_form), db=Depends(database)):
+    user, sess = access(request, db, data, admin=True)
+    header = cosmopak_opening.opening_record(db)
+    unit = db.get(Pallet, ident)
+    if not header or not unit or unit.reception_id != header.id:
+        raise HTTPException(404, 'Palete do stock inicial inexistente.')
+    try:
+        service.change_pallet(db, user.id, data.get('request_key'), ident, integer(data.get('version')),
+                              'place', local=data.get('local'), actual_boxes=data.get('boxes'), reason=data.get('evidence'))
+        return redirect('/cosmopak/opening-stock')
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
+
+
+@router.post('/cosmopak/opening-stock/pallets/{ident}/reconcile')
+def opening_stock_reconcile(ident: int, request: Request, data: dict=Depends(receiving_form), db=Depends(database)):
+    user, sess = access(request, db, data, admin=True)
+    try:
+        cosmopak_opening.reconcile_unit(db, user.id, data.get('request_key'), ident, integer(data.get('version')),
+                                        data.get('action'), data.get('evidence'), data.get('lot'))
+        return redirect('/cosmopak/opening-stock')
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
+
+
 @router.get('/cosmopak/receptions')
 def index(request:Request,db=Depends(database)):
     user,sess=access(request,db)
-    return render(request,'cosmopak_receptions.html',context(request,user,sess,key=secrets.token_hex(16),rows=db.scalars(select(Reception).order_by(Reception.id.desc()).limit(100)).all()))
+    return render(request,'cosmopak_receptions.html',context(request,user,sess,key=secrets.token_hex(16),rows=db.scalars(select(Reception).where(~cosmopak_opening.opening_source(db)).order_by(Reception.id.desc()).limit(100)).all()))
 
 @router.post('/cosmopak/receptions/upload')
 def upload(request:Request,data:dict=Depends(named_upload_form),db=Depends(database)):
@@ -63,6 +119,8 @@ def detail(ident:int,request:Request,history_page:int=1,db=Depends(database)):
     user,sess=access(request,db)
     try:rec=service.record(db,ident)
     except service.ReceivingError as error:raise HTTPException(error.status,str(error))
+    if json.loads(rec.report)['sheet'] == 'STOCK':
+        return redirect('/cosmopak/opening-stock')
     reviews=db.scalars(select(Review).where(Review.reception_id==ident).order_by(Review.id.desc())).all()
     last=next((r for r in reviews if r.kind=='review'),None)
     units=service.pallets(db,ident)

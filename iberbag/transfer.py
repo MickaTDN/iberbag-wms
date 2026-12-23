@@ -128,7 +128,13 @@ def read_data(connection):
     old_receipts = ('receipt_lines' in missing or 'received_stacked' not in {
         c['name'] for c in inspector.get_columns('receipt_lines')
     })
-    commercial_revisions = {'ddn_0024', 'ddn_0025'} if missing & CONTAINER_TABLES else {REVISION}
+    has_opening = 'cosmo_operations' in names and any(
+        column['name'] == 'resolved_lot' for column in inspector.get_columns('cosmo_operations')
+    )
+    if missing & CONTAINER_TABLES:
+        commercial_revisions = {'ddn_0026_cosmo_opening'} if has_opening else {'ddn_0024', 'ddn_0025', 'ddn_0026'}
+    else:
+        commercial_revisions = {REVISION} if has_opening else {'ddn_0026_iberbag_containers'}
     if old_commercial:
         commercial_revisions = {'ddn_0022'}
     elif old_receipts:
@@ -167,6 +173,8 @@ def read_data(connection):
                 if has_stacked:
                     raise ValueError('Estrutura de paletes sobrepostas incompleta: '+table.name)
                 defaults[field] = value
+        if table.name == 'cosmo_operations' and 'resolved_lot' not in columns:
+            defaults['resolved_lot'] = None
         if table.name == 'receipt_lines' and old_receipts:
             defaults['received_stacked'] = False
         if table.name == 'commercial_preparations' and old_commercial:

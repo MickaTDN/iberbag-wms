@@ -23,5 +23,7 @@
   "migrations/versions/ddn_0026_article_only_pending.py": "8313448c05a1592a4db5806d5de15a15443c35594b5948270401add69a03e735",
   "migrations/versions/ddn_0026_iberbag_containers.py": "9fc5b10480dd227aa38b3c4a5f9095910ae73169f46b0ba0f267841eebd6b7ee",
   "migrations/versions/ddn_0026_iberbag_containers.sql": "205df06cfbe7a78de42e912dea0842e35196fa1e24fd7978b87a4fc2be27e1c3",
-  "migrations/versions/ddn_0026_container_shared_branch.sql": "ac7d2a5631a0c5bb502fcfa6def967dad341e7d41ed7fb60b733179d1e9b0fae"
+  "migrations/versions/ddn_0026_container_shared_branch.sql": "ac7d2a5631a0c5bb502fcfa6def967dad341e7d41ed7fb60b733179d1e9b0fae",
+  "migrations/versions/ddn_0026_cosmo_opening.py": "05d845b229c9855c1fbbd971d7b90217bd4ef24ee8b5e499e6fe858a9e979adb",
+  "migrations/versions/ddn_0027_office.py": "1050a0e86bd8eae4527669c88650dc437f5afe8cdc6e9903de580925a0f1aa35"
 }

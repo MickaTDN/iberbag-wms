@@ -71,7 +71,7 @@ def save(request: Request, data: dict = Depends(receiving_form), db: Session = D
     user, sess = form_actor(request, db, data)
     channel = data.get('channel')
     rows = [(data.get(f'lote_{i}', ''), data.get(f'quantidade_{i}', ''),
-             data.get(f'destination_{i}', ''), data.get(f'stacked_{i}', '0'), data.get(f'artigo_{i}', '')) for i in range(20)]
+             data.get(f'destination_{i}', ''), data.get(f'stacked_{i}', '0'), data.get(f'artigo_sem_lote_{i}', '')) for i in range(20)]
     rows = [row for row in rows if row[0].strip() or row[1].strip() not in ('', '1') or row[3] != '0' or row[4].strip()]
     order = None
     try:

@@ -20,7 +20,7 @@ function updateAvailability() {
   let available = 0;
   for (const row of rows.filter(candidate => !candidate.hidden)) {
     const lot = row.querySelector('input[list]').value.trim();
-    const article = row.querySelector('input[name^="artigo_"]')?.value.trim();
+    const article = row.querySelector('input[name^="artigo_sem_lote_"]')?.value.trim();
     const stock = options.get(lot);
     const quantity = Number(row.querySelector('input[type="number"]').value);
     const type = row.querySelector('input[type="checkbox"]')?.checked ? 'stacked' : 'normal';
@@ -52,7 +52,7 @@ function updateAdd() {
 for (const row of rows) {
   const quantity = row.querySelector('input[type="number"]').value;
   row.hidden = !row.querySelector('input[list]').value && !quantity
-    && !row.querySelector('input[name^="artigo_"]')?.value
+    && !row.querySelector('input[name^="artigo_sem_lote_"]')?.value
     && !row.querySelector('input[type="checkbox"]')?.checked;
   row.addEventListener('input', updateAvailability);
   row.addEventListener('keydown', event => {

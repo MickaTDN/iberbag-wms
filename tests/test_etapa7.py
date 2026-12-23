@@ -541,7 +541,7 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
     backup.backup(engine, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
     restored = pg_databases(restricted=True)
     assert backup.restore(restored, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
-    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0025'
+    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0026_iberbag_containers'
     with Session(engine) as db:
         assert db.get(DispatchOrder, ident).reference == 'RASCUNHO CLEVO'
         commercial = db.get(CommercialPreparation, ident)

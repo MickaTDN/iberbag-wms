@@ -556,6 +556,52 @@ class ReceiptDocument(Scoped, Base):
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class ContainerReceipt(Scoped, Base):
+    __tablename__ = 'iberbag_container_receipts'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    reference_key: Mapped[str] = mapped_column(String(240), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    total: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_by: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
+    __table_args__ = (
+        UniqueConstraint('context_id', 'reference_key'),
+        UniqueConstraint('context_id', 'request_key'),
+        CheckConstraint('total BETWEEN 1 AND 1000', name='container_receipt_count'),
+    )
+
+
+class ContainerPallet(Scoped, Base):
+    __tablename__ = 'iberbag_container_pallets'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    receipt_id: Mapped[int] = mapped_column(ForeignKey('iberbag_container_receipts.id'), nullable=False)
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    components: Mapped[str] = mapped_column(Text, nullable=False)
+    __table_args__ = (
+        UniqueConstraint('context_id', 'receipt_id', 'ordinal'),
+        CheckConstraint("ordinal > 0 AND kind IN ('completa','incompleta','mista')", name='container_pallet_kind'),
+    )
+
+
+class ContainerMovement(Scoped, Base):
+    __tablename__ = 'iberbag_container_movements'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pallet_id: Mapped[int] = mapped_column(ForeignKey('iberbag_container_pallets.id'), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    local: Mapped[str | None] = mapped_column(String(120))
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
+    __table_args__ = (
+        UniqueConstraint('context_id', 'request_key'),
+        CheckConstraint("kind IN ('place','reserve','release','ship','count_seen','count_missing')", name='container_movement_kind'),
+    )
+
+
 class IncompleteComposition(Scoped, Base):
     """Documentary draft only: not a pallet identity or a stock movement."""
     __tablename__ = 'incomplete_compositions'

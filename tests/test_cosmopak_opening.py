@@ -165,7 +165,7 @@ def test_opening_registration_allocates_ids_and_holds_only_proven_slots(restrict
 
     with engine.begin() as conn, pytest.raises(DBAPIError):
         conn.execute(text("UPDATE cosmo_pallets SET lot='INVENTADO' WHERE id=:id"), {'id': blank_id})
-    with engine.begin() as conn, pytest.raises(DBAPIError, match='Physical position'):
+    with engine.begin() as conn, pytest.raises(DBAPIError, match='not a rack or a direct stock entry'):
         conn.execute(text("""
             INSERT INTO stock (context_id, artigo, lote, carga, local, quantidade, stacked)
             SELECT context_id, artigo, lote, carga, 'Zona de preparação', 1, false FROM stock

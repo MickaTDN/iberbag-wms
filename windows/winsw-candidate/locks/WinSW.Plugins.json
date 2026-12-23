@@ -33,6 +33,7 @@
           "log4net": "[3.6.0, )"
         }
       }
-    }
+    },
+    ".NETFramework,Version=v4.8/win-x64": {}
   }
 }

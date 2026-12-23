@@ -52,6 +52,7 @@ def scm(tmp_path_factory, request):
         assert proof['kind'] == 'DDN self-built WinSW candidate; NOT RELEASE APPROVED'
         assert proof['source_commit'] == COMMIT and proof['sdk'] == SDK
         assert proof['runtime_dependencies'] == RUNTIME and proof['target'] == 'net48'
+        assert proof['architecture'] == 'win-x64'
         assert proof['artifact'] == ARTIFACT and proof['config_tests'] > 0
         assert proof['ddn_commit'] == os.environ.get('GITHUB_SHA')
         assert os.environ.get('GITHUB_ACTIONS') == 'true'

@@ -63,7 +63,7 @@ def build(work, output):
         raise RuntimeError('Dirty upstream checkout')
     patch = work / 'upstream.patch'
     patch.write_bytes(canonical_text(RECIPE / 'upstream.patch'))
-    if sha(patch) != '5ec2300c10c7eba67ff49f8b6a1793fe07480cf0f1561a3dd91d2385064a3d78':
+    if sha(patch) != '84082c52ef2e8148266bd706b30926c33754df16e54ad0fc38b56152bba5d622':
         raise RuntimeError('Reviewed patch hash differs')
     run(['git', '-c', 'core.autocrlf=false', 'apply', '--check', str(patch)], source)
     run(['git', '-c', 'core.autocrlf=false', 'apply', str(patch)], source)
@@ -73,7 +73,8 @@ def build(work, output):
     # Do NOT suppress vulnerability audit warnings. Production audit remains
     # unchanged and separately blocks the currently pinned official binary.
     test_project = source / 'src/WinSW.Tests/WinSW.Tests.csproj'
-    options = ['-p:TargetFrameworks=net48', '-m:1']
+    options = ['-p:TargetFrameworks=net48', '-p:RuntimeIdentifier=win-x64',
+               '-p:PlatformTarget=x64', '-p:AutomaticallyUseReferenceAssemblyPackages=false', '-m:1']
     run(['dotnet', 'restore', str(test_project), '--locked-mode',
          '-p:NuGetAudit=true', '-p:NuGetAuditMode=all', *options], source, env)
     run(['dotnet', 'build', str(test_project), '-c', 'Release', '--no-restore',
@@ -110,7 +111,7 @@ def build(work, output):
               for p in sorted(RECIPE.rglob('*')) if p.is_file()}
     proof = dict(kind='DDN self-built WinSW candidate; NOT RELEASE APPROVED',
                  upstream=UPSTREAM, source_commit=COMMIT, tag=TAG,
-                 sdk=SDK, target='net48', runtime_dependencies=RUNTIME,
+                 sdk=SDK, target='net48', architecture='win-x64', runtime_dependencies=RUNTIME,
                  input_sha256=inputs, artifact=ARTIFACT,
                  artifact_sha256=sha(artifact), config_tests=len(results),
                  config_report_sha256=sha(output / 'configuration.trx'),

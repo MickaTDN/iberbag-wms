@@ -9,7 +9,9 @@ com YamlDotNet 8.1.2. A CVE-2026-142212 / GHSA-r5w3-c3gf-w53h é corrigida
 no YamlDotNet 18.1.2. Base upstream:
 https://github.com/winsw/winsw/tree/944f999ca21ead4f0268f2934c6a704701565bba
 (tag v2.15.0). O patch versionado só retargeta .NET Framework 4.8, fixa
-YamlDotNet 18.1.2 e a versão antes flutuante do analisador StyleCop.
+YamlDotNet 18.1.2 e a versão antes flutuante do analisador StyleCop; explicita
+a referência oficial .NET Framework 4.8 em todos os projetos. A receita
+fixa win-x64 e PlatformTarget x64 para impedir divergência de locks pelo SO.
 Conserva o código SCM, XML/YAML, log4net 3.6.0 e ILMerge 3.0.41.
 Os quatro locks NuGet incluem versões exatas e SHA-512 do conteúdo de
 cada dependência direta/transitiva, inclusive compilação e testes.

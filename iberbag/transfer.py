@@ -278,7 +278,7 @@ def archive_inventory(connection, expected):
     # historical table digest. Never conceal pairs, new PDFs or typed preparations.
     pre_context_schema = not inspect(connection).has_table('storage_contexts')
     additive_defaults = {**STACKED_DEFAULTS, 'commercial_preparations': {'carrier': None, 'loading_date': None},
-                         'receipt_lines': {'received_stacked': False}}
+                         'receipt_lines': {'received_stacked': False}, 'cosmo_operations': {'resolved_lot': None}}
     for name, defaults in additive_defaults.items():
         old = expected.get('tables', {}).get(name)
         if old and fingerprint(data[name]) != old['sha256']:

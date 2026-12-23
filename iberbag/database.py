@@ -1415,7 +1415,7 @@ class CosmoPallet(Scoped,Base):
     article: Mapped[str]=mapped_column(String(120),nullable=False)
     description: Mapped[str]=mapped_column(String(240),nullable=False)
     lot: Mapped[str]=mapped_column(String(120),nullable=False)
-    boxes: Mapped[int]=mapped_column(Integer,nullable=False)
+    boxes: Mapped[int|None]=mapped_column(Integer)
     incomplete: Mapped[bool]=mapped_column(Boolean,nullable=False)
     __table_args__=(UniqueConstraint('reception_id','source_row','ordinal'),CheckConstraint('source_row>0 AND ordinal>0 AND boxes>=0',name='cosmo_pallet_valid'))
 
@@ -1440,6 +1440,7 @@ class CosmoOperation(Scoped,Base):
     expected_version: Mapped[int]=mapped_column(Integer,nullable=False)
     local: Mapped[str|None]=mapped_column(String(120))
     actual_boxes: Mapped[int|None]=mapped_column(Integer)
+    resolved_lot: Mapped[str|None]=mapped_column(String(120), deferred=True)
     decision: Mapped[str|None]=mapped_column(String(20))
     vacated: Mapped[bool]=mapped_column(Boolean,default=False,nullable=False)
     reason: Mapped[str]=mapped_column(Text,nullable=False)
@@ -1449,7 +1450,7 @@ class CosmoOperation(Scoped,Base):
     before_state: Mapped[str]=mapped_column(Text,default='',nullable=False)
     after_state: Mapped[str]=mapped_column(Text,default='',nullable=False)
     created_at: Mapped[datetime]=mapped_column(DateTime,default=now_utc,nullable=False)
-    __table_args__=(CheckConstraint("kind IN ('place','missing','decide','approve')",name='cosmo_operation_valid'),)
+    __table_args__=(CheckConstraint("kind IN ('place','missing','decide','approve','identify')",name='cosmo_operation_valid'),)
 
 class CosmoReview(Scoped,Base):
     __tablename__='cosmo_reviews'

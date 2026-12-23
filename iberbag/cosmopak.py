@@ -196,10 +196,20 @@ def validate_snapshot(data):
                 if state['status']=='approved' and (physical_state['state']!='occupied' or physical_state['stock_id']!=state['stock_id']):raise ValueError('Stock Cosmopak sem ocupação física correspondente.')
         if state['status']=='missing' and state['local'] is not None:raise ValueError('Falta Cosmopak não pode libertar uma posição sem prova física.')
         if state['status']=='approved':
-            receipt=next((r for r in data['receipts'] if r['id']==rec['receipt_id'] and r['context_id']==rec['context_id']),None)
-            if rec['status']!='approved' or not receipt or receipt['status']!='confirmed':raise ValueError('Receção Cosmopak sem aprovação integral.')
+            if json.loads(rec['report'])['sheet'] == 'STOCK':
+                load_code = f"ABERTURA-COSMOPAK-{rec['id']}"
+                if not pallet['lot'] or state['actual_boxes'] is None or not any(
+                    load['codigo'] == load_code and load['context_id'] == rec['context_id']
+                    and load['entrada'] is None and load['funcionario'] is None for load in data['cargas']
+                ):
+                    raise ValueError('Origem histórica Cosmopak sem reconciliação.')
+            else:
+                receipt=next((r for r in data['receipts'] if r['id']==rec['receipt_id'] and r['context_id']==rec['context_id']),None)
+                if rec['status']!='approved' or not receipt or receipt['status']!='confirmed':raise ValueError('Receção Cosmopak sem aprovação integral.')
+                load_code = receipt['code']
             goods=stock.get(state['stock_id'])
-            if not goods or goods['context_id']!=pallet['context_id'] or goods['quantidade']!=sum(r['status']=='approved' and r['stock_id']==state['stock_id'] for r in data['cosmo_states']) or goods['artigo']!=pallet['article'] or goods['lote']!=pallet['lot'] or goods['local']!=state['local'] or goods['carga']!=receipt['code']:raise ValueError('Stock oficial Cosmopak divergente da identidade física.')
+            if not goods or goods['context_id']!=pallet['context_id'] or goods['quantidade']!=sum(r['status']=='approved' and r['stock_id']==state['stock_id'] for r in data['cosmo_states']) or goods['artigo']!=pallet['article'] or goods['lote']!=pallet['lot'] or goods['local']!=state['local'] or goods['carga']!=load_code:raise ValueError('Stock oficial Cosmopak divergente da identidade física.')
+
 
     for state in data['cosmo_states']:
         if state['status']=='shipped':

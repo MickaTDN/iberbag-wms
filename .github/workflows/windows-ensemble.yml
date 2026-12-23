@@ -11,7 +11,7 @@ jobs:
       matrix:
         channel: [windows11, windows10-synthetic]
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -26,7 +26,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/audit_windows_components.py
-      - name: Download official checksum-pinned components
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.405'
+      - name: Reproduce reviewed WinSW pair and download official checksum-pinned Caddy
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python scripts/download_windows_components.py --destination official-components
       - name: Build allowlisted source package
         run: python scripts/build_windows_ensemble.py --wheels wheels --output dist --components official-components --channel ${{ matrix.channel }}

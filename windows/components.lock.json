@@ -1,10 +1,91 @@
 {
   "winsw": {
-    "version": "2.13.0",
-    "source_commit": "7ebe3dedcc28aba58eb68d1be57882a7ad3f89f8",
-    "url": "https://github.com/winsw/winsw/releases/download/v2.13.0/WinSW.NET462.exe_Release",
-    "sha256": "e139f9c1dec5c87a0f51a01668b6cc819286c26b8d26c21c6a2ac128993496c6",
-    "file": "WinSW.NET462.exe"
+    "kind": "ddn-self-built-ilrepack",
+    "version": "2.15.0-ddn-net48",
+    "source_commit": "944f999ca21ead4f0268f2934c6a704701565bba",
+    "source_url": "https://github.com/winsw/winsw.git",
+    "source_tag": "v2.15.0",
+    "sdk": "10.0.405",
+    "target": "net48",
+    "architecture": "win-x64",
+    "file": "WinSW.DDN.SELF-BUILT.NET48.exe",
+    "sha256": "3e61664e8351883df59f4d1ffa36885dc3a09bee37f5038f4c3cb8562b896627",
+    "config_file": "WinSW.DDN.SELF-BUILT.NET48.exe.config",
+    "config_sha256": "44c1c7db40a19c6dfe9fd9e7b13f33921e1aa4d62f48b4eae5a0b1df6eee8d90",
+    "provenance_file": "WinSW.PROVENIENCIA.json",
+    "patch_sha256": "84082c52ef2e8148266bd706b30926c33754df16e54ad0fc38b56152bba5d622",
+    "recipe_lock_sha256": {
+      "WinSW.Core.json": "51aeb1f1289d34391165b6fffb837bc1eddcb55b7f6e0e3065675b88a6874a50",
+      "WinSW.Plugins.json": "a605195cf2b27e1e68413ea35875f7f2a309174f83dcfe251ec14ebed175cfc5",
+      "WinSW.Tests.json": "660bcfe297bfe7e59893aae03de5c35dd011905f561b7c7b23f4efd5d00a15dc",
+      "WinSW.json": "054e7d8ac1d4b749fc555315042547751a856f88985db81c478c325d9cea3230"
+    },
+    "runtime_dependencies": {
+      "log4net": "3.6.0",
+      "YamlDotNet": "18.1.2"
+    },
+    "merger": {
+      "id": "dotnet-ilrepack",
+      "version": "2.0.49",
+      "source_commit": "490dbf971ccbaa9e4e29f71176f690a2a2cb926d",
+      "release_commit": "787e1b2a74117ae9ae1555160f74db8ff1a78bc6",
+      "cecil_commit": "f1e34ee26009be4d22a523552c55878d80b62f98",
+      "url": "https://api.nuget.org/v3-flatcontainer/dotnet-ilrepack/2.0.49/dotnet-ilrepack.2.0.49.nupkg",
+      "sha256": "8b63229b4ce30b949fb9cb082039bd8ef61e2059a8fafbfb0bfe93f41234143c",
+      "sha512": "/o4gc6oOnVVxDlUjumBuEpVFgL00ZR7wTFxWgd3fBAt8MQjW+bKrNLDSF1OTF1jQ9oanhJE8PkQEZOCa/5pptA==",
+      "repository_signature_sha256": "1F4B311D9ACC115C8DC8018B5A49E00FCE6DA8E2855F9F014CA6F34570BC482D",
+      "payload_sha256": {
+        "tools/net10.0/any/BamlParser.dll": "a6baa78999c94717daacfad19b68c908f3d7a508730e25bc8e867a6ddde049ca",
+        "tools/net10.0/any/DotnetToolSettings.xml": "8b3412360f137863264cd93e31dc440bdc15f59ec47df81747e957f1c2409d40",
+        "tools/net10.0/any/Fasterflect.dll": "01980b9799c3e7261b5bd6e52c50118e641f6aadde18cc70933261df7047f032",
+        "tools/net10.0/any/ILRepackTool.deps.json": "c91485bbf5f1239b678c52c42e70d6bc752e6649fc362862172511a869a974f8",
+        "tools/net10.0/any/ILRepackTool.dll": "454c481cb8a7ab843062df2280aa44b713adad6192a2a3758f8ed913d0f78e00",
+        "tools/net10.0/any/ILRepackTool.runtimeconfig.json": "9929b431c511cd481d00371132aa941de30887c132c26965da8ee5597bc04c7f",
+        "tools/net10.0/any/Mono.Cecil.Mdb.dll": "4e8384f64e94702c8a4e4cc5da37b43d9de2f2f6932c3b64faf915cde7607d86",
+        "tools/net10.0/any/Mono.Cecil.Mdb.pdb": "cefded732da5d41ab89ed4d5786950cd38834b9944a9a1032fd6d77b11a8026c",
+        "tools/net10.0/any/Mono.Cecil.Pdb.dll": "fe313b5241165dac19f939e45e12c62f63f5333ecfcf9db1070517099f39ca7f",
+        "tools/net10.0/any/Mono.Cecil.Pdb.pdb": "b808b858370cfcf78f6c311de2e89f56fc26736b3a42a8bf3e0d879a58748921",
+        "tools/net10.0/any/Mono.Cecil.dll": "9b0eddc6daec1bb6e8f215a109d9df9be1b2ddf996759004843975695889a474",
+        "tools/net10.0/any/Mono.Cecil.pdb": "508d6dddd08dc9e826dc7cb9ed5fe006bf104fc5e0badb7ac2544c6baab0ce79",
+        "tools/net10.0/any/README.md": "82a877e7b2a2170c655b300d597bd0c7eecbb0e54bb370618dfee32793bc1e9c"
+      }
+    },
+    "approved_input_sha256": {
+      "WinSW.exe": "a09b8817806bf1b8e64d6ab4db8c17542b5ee78ae5d38e93c8636e97db018955",
+      "WinSW.Core.dll": "16e565f323b7d938f270084913598da63d09b50ccf4d708b6a183e8067e818a5",
+      "WinSW.Plugins.dll": "76f75ac9fc9d26baf383f22c3805e0af8db5cb903bc9b945c412631d834e11f6",
+      "log4net.dll": "4cbc32e107de32852f5a8c0f84ea5f1366c55ae80c042c4fb0842b1f9d8acb19",
+      "YamlDotNet.dll": "4adb2cb562a3c418c584d1203d29a1431398ce454aa92fb6272545d6acb792cb"
+    },
+    "approved_input_config_sha256": "051099983b896673909e01a1f631b6652abb88da95c9f06f3efef4be033091fa",
+    "audit_dependencies": {
+      "BamlParser": "1.0.1",
+      "dotnet-ilrepack": "2.0.49",
+      "fasterflect": "3.0.0",
+      "ILMerge": "3.0.41",
+      "ILRepack": "2.0.49",
+      "log4net": "3.6.0",
+      "Microsoft.Build.Tasks.Git": "1.0.0",
+      "Microsoft.NETFramework.ReferenceAssemblies": "1.0.3",
+      "Microsoft.NETFramework.ReferenceAssemblies.net40": "1.0.3",
+      "Microsoft.NETFramework.ReferenceAssemblies.net48": "1.0.3",
+      "Microsoft.SourceLink.Common": "1.0.0",
+      "Microsoft.SourceLink.GitHub": "1.0.0",
+      "Mono.Cecil": "0.11.5",
+      "Mono.Cecil.Mdb": "0.11.5",
+      "Mono.Cecil.Pdb": "0.11.5",
+      "SourceLink": "1.1.0",
+      "StyleCop.Analyzers": "1.2.0-beta.556",
+      "StyleCop.Analyzers.Unstable": "1.2.0.556",
+      "System.Reflection.Emit.ILGeneration": "4.7.0",
+      "System.Reflection.Emit.Lightweight": "4.7.0",
+      "YamlDotNet": "18.1.2"
+    },
+    "evidence": {
+      "source_commit": "ed86e6ec62c0e2f6487117372ddec8faa7351d56",
+      "windows_run": 51359193528,
+      "evidence_zip_sha256": "6aff5de911fb778cac3dc94a5f2ee6c0dce671450802d5cbe67cffe44b28e886"
+    }
   },
   "caddy": {
     "version": "2.11.9",

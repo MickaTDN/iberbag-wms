@@ -6,24 +6,27 @@ pelo desenvolvimento/CI. Os testes SCM usam exclusivamente runners descartáveis
 
 ## Componentes selecionados e integridade
 
-- **WinSW 2.13.0**, upstream `winsw/winsw`, commit
-  `7ebe3dedcc28aba58eb68d1be57882a7ad3f89f8`, variante oficial **WinSW.NET462.exe**.
-  SHA-256 `e139f9c1dec5c87a0f51a01668b6cc819286c26b8d26c21c6a2ac128993496c6`.
-  Escolhido por implementar SCM, contas virtuais, dependências e recuperação. Usa .NET
-  Framework 4.8 mantido pelo Windows 11; não distribui o runtime .NET 6 fora de suporte
-  das variantes self-contained antigas. Não é EXE próprio nem PyInstaller. O hash é
-  fixado após download do release oficial; não se presume assinatura empresarial.
+- **WinSW 2.15.0 DDN, compilação própria .NET Framework 4.8 x64**, upstream
+  `944f999ca21ead4f0268f2934c6a704701565bba`, com **YamlDotNet 18.1.2** e log4net 3.6.0.
+  Usa a variante de compilação `dotnet-ilrepack 2.0.49`, não ILMerge.
+  EXE `WinSW.DDN.SELF-BUILT.NET48.exe`, SHA-256
+  `3e61664e8351883df59f4d1ffa36885dc3a09bee37f5038f4c3cb8562b896627`;
+  o `.exe.config` adjacente tem SHA-256
+  `44c1c7db40a19c6dfe9fd9e7b13f33921e1aa4d62f48b4eae5a0b1df6eee8d90`.
+  O lock e dois builds independentes verificam os cinco inputs e ambos os ficheiros.
+  Não se declara uma assinatura oficial do WinSW. Não há fallback para um host antigo,
+  download arbitrário, nem binários publicados nesta revisão.
 - **Caddy 2.11.9**, ZIP oficial Windows amd64, SHA-256
   `ad93112d335ee687100c4c9f11bced16ca590377976b7fe7883882b9e797e472`.
   O build verifica o ZIP e regista o hash do EXE extraído em `BUNDLED.json`.
 - Licenças e origem acompanham o pacote. Downloads com hashes diferentes são recusados;
   não há fallback para latest, mirror desconhecido ou alteração de antivírus.
-- WinSW **2.13.0**, publicado a 15/11/2026, incorpora **log4net 3.6.0 / YamlDotNet
-  8.1.2**. Substitui a versão 2.12.0 inicialmente avaliada: aquela tinha uma falha em
-  `SignalStopped()` com contas sem administrador (upstream #1470) e log4net antigo.
-  Não se alteram privilégios para contornar a falha. O gate consulta advisories NuGet
-  para as versões fixadas e **não tem exceções**: qualquer issue aplicável ou falha de
-  consulta bloqueia o build/revisão. Não se declara invulnerabilidade futura.
+- Auditoria sem exceções das dependências runtime e ferramentas de compilação
+  selecionadas no lock, incluindo dependências incorporadas do ILRepack. O
+  EXE e config originais e as três cópias renomeadas são protegidos por ACL e
+  hashes fixos, recusando link/reparse, arquivo ausente, alteração de conteúdo,
+  registo de hash diferente ou execução fora dos caminhos exclusivos.
+  Verificação obrigatória antes de instalação, arranque e gestão SCM.
 - Se Trend Micro/WDAC/AppLocker bloquear o host, **parar** e entregar versão/hash à
   equipa de segurança. Não restaurar quarentena, criar exclusões ou contornar políticas.
 

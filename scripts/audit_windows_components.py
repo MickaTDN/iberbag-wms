@@ -1,6 +1,9 @@
-"""Fail on new upstream NuGet advisories; reviewed exception is feature-specific."""
+"""Fail closed on advisories for the exact selected WinSW host and build toolchain."""
 import json,os,urllib.request,urllib.parse
-DEPENDENCIES={'log4net':'3.6.0','YamlDotNet':'8.1.2'}
+try:
+    from scripts.windows_component_integrity import load_lock
+except ModuleNotFoundError:
+    from windows_component_integrity import load_lock
 # No advisory exceptions: any new applicable issue blocks the component gate.
 REVIEWED=frozenset()
 
@@ -11,7 +14,7 @@ def audit(fetch=None):
         with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=30) as r:return json.load(r)
     fetch=fetch or request
     found=set()
-    for name,version in DEPENDENCIES.items():
+    for name,version in load_lock()['winsw']['audit_dependencies'].items():
         query=urllib.parse.urlencode({'ecosystem':'nuget','affects':name+'@'+version,'per_page':100})
         rows=fetch('https://api.github.com/advisories?'+query)
         if not isinstance(rows,list) or len(rows)>=100:raise ValueError('Incomplete advisory evidence')

@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from sqlalchemy import func, select, text, create_engine, String, Integer, Date, DateTime, Boolean, BigInteger, LargeBinary, ForeignKey, CheckConstraint, UniqueConstraint, Index, Text, ForeignKeyConstraint, event, inspect as sa_inspect, PrimaryKeyConstraint, Numeric
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, relationship, Session, with_loader_criteria
+from sqlalchemy.schema import FetchedValue
 
 ROOT = Path(__file__).resolve().parent.parent
 DATABASE_URL = os.getenv('WMS_DATABASE_URL', f'sqlite:///{ROOT / "iberbag-dev.db"}')
@@ -1479,6 +1480,8 @@ class CosmoState(Scoped,Base):
 
 class CosmoOperation(Scoped,Base):
     __tablename__='cosmo_operations'
+    # Legacy receipt operations omit the optional opening evidence entirely.
+    __mapper_args__ = {'eager_defaults': False}
     id: Mapped[int]=mapped_column(primary_key=True)
     request_key: Mapped[str]=mapped_column(String(64),unique=True,nullable=False)
     pallet_id: Mapped[int]=mapped_column(ForeignKey('cosmo_pallets.id'),nullable=False,index=True)
@@ -1486,7 +1489,7 @@ class CosmoOperation(Scoped,Base):
     expected_version: Mapped[int]=mapped_column(Integer,nullable=False)
     local: Mapped[str|None]=mapped_column(String(120))
     actual_boxes: Mapped[int|None]=mapped_column(Integer)
-    resolved_lot: Mapped[str|None]=mapped_column(String(120), deferred=True)
+    resolved_lot: Mapped[str|None]=mapped_column(String(120), deferred=True, server_default=FetchedValue())
     decision: Mapped[str|None]=mapped_column(String(20))
     vacated: Mapped[bool]=mapped_column(Boolean,default=False,nullable=False)
     reason: Mapped[str]=mapped_column(Text,nullable=False)

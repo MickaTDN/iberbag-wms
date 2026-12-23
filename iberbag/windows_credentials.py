@@ -6,7 +6,7 @@ ACLs and the virtual WMS token provide identity isolation; admin/SYSTEM are trus
 from pathlib import Path
 
 
-def read_secret(path):
+def read_secret(path, *, production=False):
     import os,ctypes as c
     from ctypes import wintypes as w
     if os.name!='nt':raise ValueError('Windows service required')
@@ -38,11 +38,12 @@ def read_secret(path):
         out=ptr();require(a.ConvertSidToStringSidW(sid,c.byref(out)))
         try:return c.wstring_at(out)
         finally:k.LocalFree(out)
+    service = r'NT SERVICE\DDNWMS-Prod-WMS' if production else r'NT SERVICE\DDNWMS-Test-WMS'
     size=w.DWORD();domain_size=w.DWORD();kind=w.DWORD()
-    a.LookupAccountNameW(None,'NT SERVICE\\DDNWMS-Test-WMS',None,c.byref(size),None,c.byref(domain_size),c.byref(kind))
+    a.LookupAccountNameW(None,service,None,c.byref(size),None,c.byref(domain_size),c.byref(kind))
     require(0<size.value<=256 and domain_size.value<256)
     expected=c.create_string_buffer(size.value);domain=c.create_unicode_buffer(max(domain_size.value,1))
-    require(a.LookupAccountNameW(None,'NT SERVICE\\DDNWMS-Test-WMS',expected,c.byref(size),domain,c.byref(domain_size),c.byref(kind)))
+    require(a.LookupAccountNameW(None,service,expected,c.byref(size),domain,c.byref(domain_size),c.byref(kind)))
     expected_text=sid_text(expected)
     token=w.HANDLE();require(a.OpenProcessToken(k.GetCurrentProcess(),8,c.byref(token)))
     try:

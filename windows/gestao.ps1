@@ -55,9 +55,21 @@ try {
     Assert-Protected (Split-Path $Configuration)
     Assert-Protected $Configuration
     $config=Get-Content -Raw -LiteralPath $Configuration | ConvertFrom-Json
-    if ($config.mode -ne 'homologacao') { throw 'Only rehearsal' }
     $deployment=(Split-Path (Resolve-Path -LiteralPath $Configuration).Path)
-    $required=@('DDNWMS-Test-Postgres','DDNWMS-Test-WMS','DDNWMS-Test-HTTPS')
+    $production=$config.mode -ceq 'production-office'
+    if($production){
+        if($deployment -cne (Join-Path $env:ProgramFiles 'DDN WMS Producao') -or
+           $config.ports.database -cne 'ddn_wms_producao' -or $config.ports.postgres -ne 55434 -or
+           $config.ports.http -ne 8101 -or $config.ports.https -ne 8448 -or $config.crl){
+            throw 'Invalid production identity'
+        }
+        if($Action -in @('Firewall','Shortcuts')){throw 'Production network policy is separately administered'}
+        $required=@('DDNWMS-Prod-Postgres','DDNWMS-Prod-WMS','DDNWMS-Prod-HTTPS')
+    }elseif($config.mode -ceq 'homologacao'){
+        $required=@('DDNWMS-Test-Postgres','DDNWMS-Test-WMS','DDNWMS-Test-HTTPS')
+    }else{
+        throw 'Only rehearsal'
+    }
     if (@($config.services).Count -ne 3) { throw 'Three dedicated services required' }
     $seen=@()
     foreach($entry in $config.services) {
@@ -73,7 +85,7 @@ try {
         if ((Get-FileHash -Algorithm SHA256 -LiteralPath $entry.binary).Hash -ne $entry.sha256) { throw 'Binary changed' }
         $service=Get-CimInstance Win32_Service -Filter "Name='$($entry.name)'"
         if (-not $service -or $service.StartMode -ne 'Auto' -or $service.PathName -cne $entry.imagePath -or $service.StartName -cne $entry.account) { throw 'Service identity differs' }
-        if ($entry.account -notin @('NT AUTHORITY\LocalService',"NT SERVICE\$($entry.name)")) { throw 'Privileged service account refused' }
+        if ($entry.account -cne "NT SERVICE\$($entry.name)" -and ($production -or $entry.account -cne 'NT AUTHORITY\LocalService')) { throw 'Privileged service account refused' }
         foreach($dependency in (Get-Service -Name $entry.name).RequiredServices) { if ($dependency.Name -notin $required) { throw 'External service dependency' } }
         Write-Host ($entry.name+': '+$service.State+' (estado SCM; nao prova saude da aplicacao)')
     }
@@ -91,17 +103,18 @@ try {
                 $addresses=@('127.0.0.1','::1')+@((Get-NetIPAddress -ErrorAction Stop).IPAddress)
                 foreach($ip in [Net.Dns]::GetHostAddresses($uri.Host)){if($ip.ToString() -notin $addresses){throw 'DNS differs'}}
                 if($config.crl){Assert-DDNLocalCrl $config $deployment}
-                $remote=Invoke-DDNHttps $uri ([bool]$config.crl)
+                $remote=Invoke-DDNHttps $uri ($production -or [bool]$config.crl)
                 if($local.status -ne 'ok' -or $remote.status -ne 'ok' -or $local.application -cne 'DDN WMS' -or $remote.application -cne 'DDN WMS'){throw 'Unhealthy'}
                 Write-Host 'DDN_READY_LOCAL_HTTPS_VALIDATED (ensaio remoto e reboot ainda exigem prova)'
             } catch {Write-Host 'DDN_NOT_READY: verificar servicos, bind local, DNS, TLS e base.'}
         } else {Write-Host 'DDN_HEALTH_NOT_CONFIGURED: estado SCM nao e prova de saude.'}
         exit 0
     }
-    if ((Read-Host "Confirme $Action apenas DDN: escreva DDN ENSAIO") -cne 'DDN ENSAIO') { exit 0 }
-    $order=@('DDNWMS-Test-Postgres','DDNWMS-Test-WMS','DDNWMS-Test-HTTPS')
+    $confirmation=if($production){'DDN PRODUCAO'}else{'DDN ENSAIO'}
+    if ((Read-Host "Confirme $Action apenas DDN. Escreva $confirmation") -cne $confirmation) { exit 0 }
+    $order=$required
     if ($Action -in @('Stop','Restart')) {
-        foreach($name in @('DDNWMS-Test-HTTPS','DDNWMS-Test-WMS','DDNWMS-Test-Postgres')) {
+        foreach($name in @($order[2],$order[1],$order[0])) {
             Stop-Service -Name $name -ErrorAction Stop
             (Get-Service $name).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30))
         }

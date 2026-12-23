@@ -60,3 +60,27 @@ def test_restore_profile_requires_sealed_proof_and_uses_exact_database():
             configure(settings, encoded, dict(proof, **override))
     with pytest.raises(ValueError):
         configure(dict(settings, database='production_test'), encoded, dict(proof, database='production_test'))
+
+
+@pytest.mark.parametrize('modified', [
+    {}, {'deployment': 'unknown'}, {'database': 'ddn_wms_ensaio_test'},
+    {'user': 'ddn_wms_runtime'}, {'postgres': 55433}, {'system_identifier': None},
+])
+def test_production_service_profile_has_separate_target(monkeypatch, modified):
+    from iberbag.windows_service import configure
+
+    monkeypatch.setenv('WMS_DEPLOYMENT_PROFILE', 'rehearsal')
+    profile = dict(deployment='production-office', system_identifier='123',
+                   database='ddn_wms_producao', user='ddn_wms_prod_runtime',
+                   postgres=55434, http=8101, https=8448)
+    profile.update(modified)
+    if modified:
+        with pytest.raises(ValueError):
+            configure(profile, 'ZmljdGl0aW91cw==')
+    else:
+        url = configure(profile, 'ZmljdGl0aW91cw==')
+        assert (url.username, url.host, url.port, url.database) == (
+            'ddn_wms_prod_runtime', '127.0.0.1', 55434, 'ddn_wms_producao')
+        assert os.environ['WMS_DEPLOYMENT_PROFILE'] == 'production-office'
+        with pytest.raises(ValueError):
+            configure(profile, 'ZmljdGl0aW91cw==', {})

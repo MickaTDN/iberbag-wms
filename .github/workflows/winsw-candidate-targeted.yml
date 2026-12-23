@@ -1,0 +1,51 @@
+name: DDN P0 WinSW candidate targeted
+on:
+  push:
+    branches: [fix/ddn-p0-security-candidate]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.405'
+      - name: Build reviewed upstream candidate; audit locked NuGet and test YAML/XML
+        run: python scripts/build_winsw_candidate.py --work "${{ runner.temp }}/ddn-winsw-source" --output "${{ runner.temp }}/ddn-winsw-candidate"
+      - name: Install hash-pinned test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Test targeted PDF compatibility and limits
+        run: |
+          python -m pytest -q tests/test_alcobre.py -k 'pdf_zlib_limit or pdf_ambiguous or pdf_column or pdf_admission or pdf_never_reads'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pytest -q tests/test_valmet_shipping.py tests/test_valmet_control.py -k 'shipping_pdf_and_reference_rules or control_pdfs_keep_headers'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test the actual candidate in real isolated SCM virtual services
+        env:
+          DDN_WINSW_CANDIDATE_DIR: ${{ runner.temp }}/ddn-winsw-candidate
+        run: python -m pytest -q tests/windows/test_scm_credentials.py tests/test_security_hardening.py::test_private_directory_restricts_inheritance_and_refuses_links tests/test_windows_service_profile.py
+      - name: Reproduce candidate independently and compare SHA-256
+        run: |
+          python scripts/build_winsw_candidate.py --work "${{ runner.temp }}/ddn-winsw-source-second" --output "${{ runner.temp }}/ddn-winsw-candidate-second"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $first = Get-Content "${{ runner.temp }}/ddn-winsw-candidate/PROVENIENCIA.json" | ConvertFrom-Json
+          $second = Get-Content "${{ runner.temp }}/ddn-winsw-candidate-second/PROVENIENCIA.json" | ConvertFrom-Json
+          if ($first.artifact_sha256 -cne $second.artifact_sha256) { throw 'Independent ILMerge binaries differ; adoption blocked' }
+      - name: Preserve only test candidate and provenance (not an installer)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DDN-self-built-WinSW-validation-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ddn-winsw-candidate/
+            ${{ runner.temp }}/ddn-winsw-candidate-second/PROVENIENCIA.json
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,85 @@
+diff --git a/src/WinSW.Core/WinSW.Core.csproj b/src/WinSW.Core/WinSW.Core.csproj
+index 91515d2..18ccedc 100644
+--- a/src/WinSW.Core/WinSW.Core.csproj
++++ b/src/WinSW.Core/WinSW.Core.csproj
+@@ -1,7 +1,7 @@
+ ﻿<Project Sdk="Microsoft.NET.Sdk">
+ 
+   <PropertyGroup>
+-    <TargetFrameworks>net462;net8.0-windows</TargetFrameworks>
++    <TargetFrameworks>net48;net8.0-windows</TargetFrameworks>
+     <LangVersion>latest</LangVersion>
+     <Nullable>enable</Nullable>
+     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+@@ -11,8 +11,8 @@
+ 
+   <ItemGroup>
+     <PackageReference Include="log4net" Version="3.6.0" />
+-    <PackageReference Include="YamlDotNet" Version="8.1.2" />
+-    <PackageReference Include="StyleCop.Analyzers" Version="1.2.0-beta.*">
++    <PackageReference Include="YamlDotNet" Version="18.1.2" />
++    <PackageReference Include="StyleCop.Analyzers" Version="1.2.0-beta.556">
+       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+       <PrivateAssets>all</PrivateAssets>
+     </PackageReference>
+@@ -33,7 +33,7 @@
+     <Reference Include="System.ServiceProcess" />
+   </ItemGroup>
+ 
+-  <ItemGroup Condition="'$(TargetFramework)' == 'net462'">
++  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+     <Reference Include="System.IO.Compression" />
+   </ItemGroup>
+ 
+diff --git a/src/WinSW.Plugins/WinSW.Plugins.csproj b/src/WinSW.Plugins/WinSW.Plugins.csproj
+index f6fe4aa..636755b 100644
+--- a/src/WinSW.Plugins/WinSW.Plugins.csproj
++++ b/src/WinSW.Plugins/WinSW.Plugins.csproj
+@@ -1,7 +1,7 @@
+ ﻿<Project Sdk="Microsoft.NET.Sdk">
+ 
+   <PropertyGroup>
+-    <TargetFrameworks>net462;net8.0-windows</TargetFrameworks>
++    <TargetFrameworks>net48;net8.0-windows</TargetFrameworks>
+     <LangVersion>latest</LangVersion>
+     <Nullable>enable</Nullable>
+     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+diff --git a/src/WinSW.Tests/WinSW.Tests.csproj b/src/WinSW.Tests/WinSW.Tests.csproj
+index d557a65..7b175f5 100644
+--- a/src/WinSW.Tests/WinSW.Tests.csproj
++++ b/src/WinSW.Tests/WinSW.Tests.csproj
+@@ -1,7 +1,7 @@
+ ﻿<Project Sdk="Microsoft.NET.Sdk">
+ 
+   <PropertyGroup>
+-    <TargetFrameworks>net462;net8.0-windows</TargetFrameworks>
++    <TargetFrameworks>net48;net8.0-windows</TargetFrameworks>
+     <LangVersion>latest</LangVersion>
+   </PropertyGroup>
+ 
+diff --git a/src/WinSW/WinSW.csproj b/src/WinSW/WinSW.csproj
+index 39c98e6..4dd955e 100644
+--- a/src/WinSW/WinSW.csproj
++++ b/src/WinSW/WinSW.csproj
+@@ -2,7 +2,7 @@
+ 
+   <PropertyGroup>
+     <OutputType>Exe</OutputType>
+-    <TargetFrameworks>net462;net8.0-windows</TargetFrameworks>
++    <TargetFrameworks>net48;net8.0-windows</TargetFrameworks>
+     <LangVersion>latest</LangVersion>
+     <Nullable>enable</Nullable>
+     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+@@ -50,10 +50,10 @@
+   <!-- Merge plugins and other DLLs into the executable -->
+   <Target Name="Merge" BeforeTargets="AfterBuild" Condition="'$(TargetFramework)' != 'net8.0-windows'">
+ 
+-    <PropertyGroup Condition="'$(TargetFramework)' == 'net462'">
++    <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
+       <!-- v4.5+ -->
+       <TargetPlatform>v4.5</TargetPlatform>
+-      <IdentifierSuffix>NET462</IdentifierSuffix>
++      <IdentifierSuffix>NET48</IdentifierSuffix>
+     </PropertyGroup>
+ 
+     <PropertyGroup>

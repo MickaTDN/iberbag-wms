@@ -5,7 +5,7 @@ import re
 import secrets
 from io import BytesIO
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Event
 import pytest
 from sqlalchemy import select, func, text, event
 from sqlalchemy.orm import Session
@@ -13,9 +13,11 @@ from sqlalchemy.exc import IntegrityError
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 from iberbag import dispatching as prep, inventorying as inv, receiving, transferring, backup, transfer
-from iberbag.database import (Stock, Carga, User, DispatchOrder, DispatchDocument, DispatchPick, PhysicalInventory,
-    InventoryScope, InventoryCount, StockAdjustment, StockIncident, PreparationCompensation, Location, Base)
-from test_receiving import warehouse
+from iberbag.database import (Audit, Stock, Carga, User, DispatchOrder, DispatchDocument, DispatchPick, PhysicalInventory,
+    InventoryScope, InventoryCount, StockAdjustment, StockIncident, PreparationCompensation, Location, Base,
+    Receipt, ReceiptLine)
+from test_receiving import draft as draft_putaway, receive as receive_pending, warehouse
+from test_security_regressions import restricted_web
 from test_transfer import pg_databases, docker_client
 from test_dispatching import add_stock, order as legacy_order, review as legacy_review
 
@@ -411,6 +413,319 @@ def test_positive_inventory_does_not_duplicate_pending_receipt(warehouse):
     count(engine,actor,scopes['Chão'],[('A','NEW-L','REAL-RECEIPT','1')]);submit(engine,actor,ident)
     with pytest.raises(receiving.ReceivingError,match='por arrumar'):approve(engine,actor,ident)
     with Session(engine) as db:assert db.scalar(select(func.count()).select_from(Stock))==0
+
+
+@pytest.mark.parametrize('placed', [0, 1])
+@pytest.mark.parametrize('article,lot', [('NOVO-ART', 'LOT'), ('ART', 'NOVO-LOTE'), ('NOVO-ART', 'NOVO-LOTE')])
+def test_iberbag_inventory_blocks_pending_load_even_when_identity_differs(warehouse, placed, article, lot):
+    engine, accounts = warehouse
+    actor = accounts['admin'][0]
+    code = 'CARGA-PENDENTE'
+    receipt, line_id = receive_pending(engine, actor, qty=placed + 1, code=code)
+    if placed:
+        putaway = draft_putaway(engine, actor, line_id, 'A101')
+        with Session(engine) as db:
+            receiving.confirm_putaway(db, actor, putaway)
+    if lot == 'LOT':
+        # A documented adjudication makes the alternative article eligible
+        # under the lot rule. The original receipt still has a pending balance.
+        add_stock(engine, 'PROVA-LEGADA', qty=0, artigo=article, lote=lot)
+        with Session(engine) as db:
+            inv.resolve_lot(db, actor, lot, article, 'Evidência fictícia conferida')
+
+    unrelated = add_stock(engine, 'OUTRA-CARGA')
+    ident, places = inventory(engine, actor)
+    count(engine, actor, places['Chão'], [(article, lot, code, '1'), ('A', 'L', 'OUTRA-CARGA', '2')])
+    submit(engine, actor, ident)
+    for _ in range(2):
+        with pytest.raises(receiving.ReceivingError, match='CARGA-PENDENTE.*por arrumar'):
+            approve(engine, actor, ident)
+    with Session(engine) as db:
+        original = db.get(ReceiptLine, line_id)
+        assert db.get(Receipt, receipt).status == 'confirmed'
+        assert (original.artigo, original.lote, original.quantidade) == ('ART', 'LOT', placed + 1)
+        assert receiving.remaining(db, original) == 1
+        assert db.get(PhysicalInventory, ident).status == 'submitted'
+        assert db.scalar(select(func.sum(Stock.quantidade)).where(Stock.carga == code)) == (1 if placed else None)
+        assert db.get(Stock, unrelated).quantidade == 1
+        assert db.scalar(select(StockAdjustment.id)) is None
+        assert db.scalar(select(Audit.id).where(Audit.action == 'APROVAR_AJUSTES')) is None
+
+
+def test_iberbag_pending_load_allows_negative_adjustment_and_other_load(restricted_web):
+    app, owner, engine, _, accounts, tokens = restricted_web
+    actor = accounts['admin'][0]
+    code = 'CARGA-PENDENTE'
+    with Session(engine) as db:
+        receipt = receiving.save_receipt(db, actor, secrets.token_hex(16), code, '2026-01-01',
+                                         [('ART', 'LOT', '1'), ('ART-2', 'LOT-2', '1')])
+        receiving.confirm_receipt(db, actor, receipt, 1)
+        placed = db.scalar(select(ReceiptLine.id).where(ReceiptLine.receipt_id == receipt, ReceiptLine.lote == 'LOT'))
+        pending = db.scalar(select(ReceiptLine.id).where(ReceiptLine.receipt_id == receipt, ReceiptLine.lote == 'LOT-2'))
+        putaway = receiving.review_putaway(db, actor, secrets.token_hex(16), placed, 'Chão', '1')
+        receiving.confirm_putaway(db, actor, putaway)
+    other = add_stock(owner, 'OUTRA-CARGA')
+
+    blocked, places = inventory(engine, actor)
+    count(engine, actor, places['Chão'], [('ART', 'LOT', code, '2'), ('A', 'L', 'OUTRA-CARGA', '1')])
+    submit(engine, actor, blocked)
+    with TestClient(app) as client:
+        session, csrf = tokens['admin']
+        client.cookies.set('wms_session', session)
+        client.cookies.set('ddn_context', '1')
+        response = client.post(f'/inventory/{blocked}/approve',
+                               data={'csrf': csrf, 'context_id': '1', 'reason': 'Contagem fictícia'})
+        assert response.status_code == 409
+        assert 'CARGA-PENDENTE' in response.text and 'paletes por arrumar' in response.text
+
+    ident, places = inventory(engine, actor)
+    count(engine, actor, places['Chão'], [('A', 'L', 'OUTRA-CARGA', '2')])
+    submit(engine, actor, ident)
+    assert approve(engine, actor, ident) == ident
+
+    with Session(engine) as db:
+        assert receiving.remaining(db, db.get(ReceiptLine, placed)) == 0
+        assert receiving.remaining(db, db.get(ReceiptLine, pending)) == 1
+        assert db.get(Stock, other).quantidade == 2
+        adjustments = db.scalars(select(StockAdjustment).order_by(StockAdjustment.delta)).all()
+        assert [(a.carga, a.delta) for a in adjustments] == [('CARGA-PENDENTE', -1), ('OUTRA-CARGA', 1)]
+
+
+@pytest.mark.parametrize('putaway_commits', [True, False])
+def test_iberbag_pending_load_rechecks_last_putaway_under_stock_lock(warehouse, putaway_commits):
+    engine, accounts = warehouse
+    actor = accounts['admin'][0]
+    _, line = receive_pending(engine, actor, qty=1, code='CARGA-PENDENTE')
+    putaway = draft_putaway(engine, actor, line, 'A101')
+    ident, places = inventory(engine, actor)
+    count(engine, actor, places['Chão'], [('ART', 'LOTE-CORRIGIDO', 'CARGA-PENDENTE', '1')])
+    submit(engine, actor, ident)
+    putaway_ready, approval_started, release = Event(), Event(), Event()
+
+    def finish_putaway():
+        def finish_transaction(session):
+            putaway_ready.set()
+            assert release.wait(timeout=10)
+            if not putaway_commits:
+                raise RuntimeError('Falha fictícia na arrumação')
+
+        with Session(engine) as db:
+            event.listen(db, 'before_commit', finish_transaction)
+            return receiving.confirm_putaway(db, actor, putaway)
+
+    def concurrent_approval():
+        def mark_lock_attempt(_conn, _cursor, statement, _params, _context, _many):
+            if 'pg_advisory_xact_lock' in statement:
+                approval_started.set()
+
+        with Session(engine) as db:
+            event.listen(db.connection(), 'before_cursor_execute', mark_lock_attempt)
+            return inv.approve_inventory(db, actor, ident, 'Contagem física comprovada')
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        finalized = pool.submit(finish_putaway)
+        try:
+            assert putaway_ready.wait(timeout=10)
+            approval = pool.submit(concurrent_approval)
+            assert approval_started.wait(timeout=10)
+        finally:
+            release.set()
+        if putaway_commits:
+            assert finalized.result(timeout=15) == putaway
+            assert approval.result(timeout=15) == ident
+        else:
+            with pytest.raises(RuntimeError, match='Falha fictícia'):
+                finalized.result(timeout=15)
+            with pytest.raises(receiving.ReceivingError, match='CARGA-PENDENTE.*por arrumar'):
+                approval.result(timeout=15)
+            with Session(engine) as db:
+                assert receiving.remaining(db, db.get(ReceiptLine, line)) == 1
+                assert db.get(PhysicalInventory, ident).status == 'submitted'
+                assert db.scalar(select(StockAdjustment.id)) is None
+                receiving.confirm_putaway(db, actor, putaway)
+    assert approve(engine, actor, ident) == ident
+    with Session(engine) as db:
+        assert receiving.remaining(db, db.get(ReceiptLine, line)) == 0
+        assert db.scalar(select(func.count()).select_from(StockAdjustment)) == 1
+
+
+def test_iberbag_pending_load_blocks_administrative_compensation_until_arranged(warehouse):
+    engine, accounts = warehouse
+    actor = accounts['admin'][0]
+    _, line = receive_pending(engine, actor, qty=2, code='CARGA-PENDENTE')
+    first = draft_putaway(engine, actor, line, 'A101')
+    with Session(engine) as db:
+        receiving.confirm_putaway(db, actor, first)
+    preparation = prepare(engine, actor, [('LOT', '1')])
+    confirm(engine, actor, preparation)
+    ident, places = inventory(engine, actor, ('A101',))
+    count(engine, actor, places['A101'], [('ART', 'LOT', 'CARGA-PENDENTE', '1')])
+    submit(engine, actor, ident)
+    with pytest.raises(receiving.ReceivingError, match='CARGA-PENDENTE.*por arrumar'):
+        approve(engine, actor, ident, preparation)
+    with Session(engine) as db:
+        assert db.get(PreparationCompensation, preparation) is None
+        assert db.scalar(select(StockAdjustment.id)) is None
+        second = receiving.review_putaway(db, actor, secrets.token_hex(16), line, 'A102', '1')
+        receiving.confirm_putaway(db, actor, second)
+    assert approve(engine, actor, ident, preparation) == ident
+
+
+def test_inventory_pending_load_guard_is_exclusive_to_iberbag(warehouse):
+    from test_ddn_contexts import add_context, scoped
+
+    engine, accounts = warehouse
+    actor = accounts['admin'][0]
+    other = add_context(engine, actor, wh=2)
+    code = 'CARGA-IGUAL'
+    with scoped(engine, other) as db:
+        receipt = receiving.save_receipt(db, actor, secrets.token_hex(16), code, '2026-01-01', [('A', 'L', '1')])
+        receiving.confirm_receipt(db, actor, receipt, 1)
+        exact = inv.create_inventory(db, actor, secrets.token_hex(16), 'Contagem fictícia', 'partial', ['Chão'])
+        scope, = inv.scopes(db, exact)
+        inv.save_count(db, actor, scope.id, scope.version, [('A', 'L', code, '1')])
+        inv.submit_inventory(db, actor, exact)
+        with pytest.raises(receiving.ReceivingError, match='por arrumar desta carga/grupo'):
+            inv.approve_inventory(db, actor, exact, 'Prova fictícia')
+        ident = inv.create_inventory(db, actor, secrets.token_hex(16), 'Contagem fictícia', 'partial', ['Chão'])
+        scope, = inv.scopes(db, ident)
+        inv.save_count(db, actor, scope.id, scope.version, [('B', 'L2', code, '1')])
+        inv.submit_inventory(db, actor, ident)
+        assert inv.approve_inventory(db, actor, ident, 'Prova fictícia') == ident
+        assert db.scalar(select(Stock.artigo)) == 'B'
+
+    add_stock(engine, code, qty=0)
+    ident, places = inventory(engine, actor)
+    count(engine, actor, places['Chão'], [('A', 'L', code, '1')])
+    submit(engine, actor, ident)
+    assert approve(engine, actor, ident) == ident
+
+
+@pytest.mark.parametrize('split_locations', [False, True])
+def test_inventory_rejects_two_articles_for_one_new_lot_atomically(warehouse, split_locations):
+    engine, accounts = warehouse
+    actor = accounts['admin'][0]
+    original = add_stock(engine, 'CARGA-FICT', qty=2)
+    target = 'A101' if split_locations else 'Chão'
+    ident, places = inventory(engine, actor, {'Chão', target})
+    first = ('ART-A', 'NOVO-LOTE', 'CARGA-FICT', '1')
+    second = ('ART-B', 'NOVO-LOTE', 'CARGA-FICT', '1')
+    if split_locations:
+        count(engine, actor, places['Chão'], [first])
+        count(engine, actor, places[target], [second])
+    else:
+        count(engine, actor, places['Chão'], [first, second])
+    submit(engine, actor, ident)
+
+    for _ in range(2):
+        with pytest.raises(receiving.ReceivingError, match='NOVO-LOTE.*artigos diferentes') as conflict:
+            approve(engine, actor, ident)
+        assert all(article in str(conflict.value) for article in ('ART-A', 'ART-B'))
+    with Session(engine) as db:
+        assert db.get(PhysicalInventory, ident).status == 'submitted'
+        assert db.get(Stock, original).quantidade == 2
+        assert db.scalar(select(func.count()).select_from(Stock)) == 1
+        assert db.scalar(select(func.count()).select_from(StockAdjustment)) == 0
+        assert db.scalar(select(Audit.id).where(Audit.action == 'APROVAR_AJUSTES')) is None
+        assert all(inv.clock(db, site.local) == site.clock for site in inv.scopes(db, ident))
+
+
+def test_concurrent_inventories_cannot_bind_one_new_lot_to_two_articles(warehouse):
+    engine, accounts = warehouse
+    actor = accounts['admin'][0]
+    add_stock(engine, 'CARGA-FICT', qty=0)
+    shelf, shelf_scope = inventory(engine, actor, ('A101',))
+    floor, floor_scope = inventory(engine, actor)
+    count(engine, actor, shelf_scope['A101'], [('ART-A', 'NOVO-LOTE', 'CARGA-FICT', '1')])
+    count(engine, actor, floor_scope['Chão'], [('ART-B', 'NOVO-LOTE', 'CARGA-FICT', '1')])
+    for ident in (shelf, floor):
+        submit(engine, actor, ident)
+
+    barrier = Barrier(2)
+
+    def apply(ident):
+        barrier.wait(timeout=5)
+        try:
+            approve(engine, actor, ident)
+        except receiving.ReceivingError as error:
+            assert 'O lote NOVO-LOTE pertence ao artigo' in str(error)
+            return None
+        return ident
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(apply, (shelf, floor)))
+    assert results.count(None) == 1
+    winner = next(ident for ident in results if ident is not None)
+    loser = floor if winner == shelf else shelf
+    assert approve(engine, actor, winner) == winner
+    with Session(engine) as db:
+        articles = db.scalars(select(Stock.artigo).where(Stock.lote == 'NOVO-LOTE')).all()
+        assert articles == (['ART-A'] if winner == shelf else ['ART-B'])
+        assert db.get(PhysicalInventory, loser).status == 'submitted'
+        assert db.scalar(select(StockAdjustment.inventory_id)) == winner
+        assert db.scalar(select(func.count()).select_from(StockAdjustment)) == 1
+
+
+def test_inventory_reuses_new_lot_for_same_article_with_authorization_and_rollback(restricted_web):
+    _, owner, engine, _, accounts, _ = restricted_web
+    admin, operator = accounts['admin'][0], accounts['operador'][0]
+    for load in ('CARGA-1', 'CARGA-2'):
+        add_stock(owner, load, qty=0)
+    ident, places = inventory(engine, operator)
+    count(engine, operator, places['Chão'], [
+        ('ART-A', 'NOVO-LOTE', 'CARGA-1', '1'),
+        ('ART-A', 'NOVO-LOTE', 'CARGA-2', '2'),
+    ])
+    submit(engine, operator, ident)
+    with pytest.raises(receiving.ReceivingError, match='Apenas Administrador') as forbidden:
+        approve(engine, operator, ident)
+    assert forbidden.value.status == 403
+
+    def interrupt(session):
+        session.flush()
+        raise RuntimeError('Falha fictícia antes do commit')
+
+    with Session(engine) as db:
+        event.listen(db, 'before_commit', interrupt)
+        with pytest.raises(RuntimeError, match='Falha fictícia'):
+            inv.approve_inventory(db, admin, ident, 'Contagem física comprovada')
+    with Session(engine) as db:
+        assert db.get(PhysicalInventory, ident).status == 'submitted'
+        assert db.scalar(select(Stock.id).where(Stock.lote == 'NOVO-LOTE')) is None
+        assert db.scalar(select(StockAdjustment.id)) is None
+        assert db.scalar(select(Audit.id).where(Audit.action == 'APROVAR_AJUSTES')) is None
+
+    assert approve(engine, admin, ident) == approve(engine, admin, ident) == ident
+    with Session(engine) as db:
+        adjustments = db.scalars(select(StockAdjustment).order_by(StockAdjustment.carga)).all()
+        assert [(a.artigo, a.lote, a.carga, a.before, a.after, a.actor) for a in adjustments] == [
+            ('ART-A', 'NOVO-LOTE', 'CARGA-1', 0, 1, 'admin'),
+            ('ART-A', 'NOVO-LOTE', 'CARGA-2', 0, 2, 'admin'),
+        ]
+        audits = db.scalars(select(Audit).where(Audit.action == 'APROVAR_AJUSTES')).all()
+        assert len(audits) == 1 and audits[0].username == 'admin'
+
+
+def test_inventory_lot_validation_stays_within_the_stock_context(warehouse):
+    from test_ddn_contexts import add_context, receive, scoped
+
+    engine, accounts = warehouse
+    actor = accounts['admin'][0]
+    other = add_context(engine, actor, wh=2)
+    _, other_stock = receive(engine, actor, other, article='OUTRO-ART', lot='LOTE', qty=2)
+    add_stock(engine, 'CARGA-FICT', qty=0)
+    ident, places = inventory(engine, actor)
+    count(engine, actor, places['Chão'], [('ART-IBERBAG', 'LOTE', 'CARGA-FICT', '1')])
+    submit(engine, actor, ident)
+    approve(engine, actor, ident)
+
+    with scoped(engine, other) as db:
+        assert db.get(Stock, other_stock).artigo == 'OUTRO-ART'
+        assert db.get(Stock, other_stock).quantidade == 2
+        assert db.get(PhysicalInventory, ident) is None
+        assert db.scalar(select(StockAdjustment.id)) is None
+    with scoped(engine) as db:
+        assert db.scalar(select(Stock.artigo).where(Stock.lote == 'LOTE')) == 'ART-IBERBAG'
 
 
 def test_upgrade_0004_keeps_legacy_confirmed_records(warehouse,pg_databases,tmp_path):

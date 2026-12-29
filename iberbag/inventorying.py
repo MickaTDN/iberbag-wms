@@ -3,12 +3,14 @@ import json
 from sqlalchemy import select, func, delete, or_, text
 from .database import (Stock, Location, LocationClock, PhysicalInventory, InventoryScope, InventoryCount,
     StockAdjustment, StockIncident, Carga, Audit, DispatchOrder, DispatchPick, DispatchLine,
-    DispatchDocument, PreparationCompletion, PreparationCompensation, LotResolution, now_utc)
-from .receiving import operation, ReceivingError as InventoryError, required, required_note, quantity, request_key, MAX_INT
+    DispatchDocument, PreparationCompletion, PreparationCompensation, LotResolution, Putaway, Receipt, ReceiptLine,
+    context_id, now_utc)
+from .receiving import operation, ReceivingError as InventoryError, remaining, required, required_note, quantity, request_key, MAX_INT
 from .location_rules import is_floor
 from .warehouse_settings import validate_location, WarehouseError
 from .dispatching import ACTIVE
 from .lots import assert_lot, resolve
+from .stacked import enabled as iberbag_ovar, validate
 
 
 def clock(db, local):
@@ -219,14 +221,15 @@ def approve_inventory(db,actor,inventory_id,reason,compensate_order=None):
             expected[key]=expected.get(key,0)+pick.quantidade
         actual={(r['artigo'],r['lote'],r['carga'],r['scope'].local,r['stacked']):r['delta'] for r in changes}
         if expected!=actual: raise InventoryError('A contagem física não comprova a restituição exata de toda a preparação.')
+    guard_entire_load = bool(positive) and context_id(db) == 1 and iberbag_ovar(db)
+    checked_loads = set()
+    proposed_articles = {}
     for row in changes:
-        from .stacked import validate
         validate(db, row['stacked'], row['scope'].local)
         protect_reservations(db,row['artigo'],row['lote'])
         if row['delta']>0:
             has_pairs=db.scalar(select(Stock.id).where(Stock.artigo==row['artigo'],Stock.lote==row['lote'],Stock.carga==row['carga'],Stock.stacked.is_(True)).limit(1))
             if row['stacked'] or has_pairs:
-                from .database import Putaway, ReceiptLine, Receipt
                 evidence=db.scalar(select(Putaway.id).join(ReceiptLine).join(Receipt).where(
                     Putaway.status=='confirmed',Putaway.stacked==row['stacked'],ReceiptLine.artigo==row['artigo'],
                     ReceiptLine.lote==row['lote'],Receipt.code==row['carga']).limit(1))
@@ -235,15 +238,28 @@ def approve_inventory(db,actor,inventory_id,reason,compensate_order=None):
             from .commercial import outstanding_group
             if outstanding_group(db,row['artigo'],row['lote'],row['carga']):
                 raise InventoryError('Há paletes carregadas contabilisticamente para clientes a aguardar recolha. Não repor como stock livre.')
-            assert_lot(db,row['lote'],row['artigo'])
+            lote, artigo = row['lote'], row['artigo']
+            proposed = proposed_articles.setdefault(lote, artigo)
+            if proposed != artigo:
+                raise InventoryError(f'O lote {lote} tem artigos diferentes na mesma aprovação ({proposed} e {artigo}).')
+            assert_lot(db,lote,artigo)
             carga=db.scalar(select(Carga).where(Carga.codigo==row['carga']))
             if carga is None or carga.entrada is None: raise InventoryError('Ajuste positivo exige carga real e data conhecida; esclarecer sem criar stock.')
-            if compensate_order is None:
-                from .database import Receipt,ReceiptLine
-                from .receiving import remaining
-                pending_lines=db.scalars(select(ReceiptLine).join(Receipt).where(Receipt.status=='confirmed',Receipt.carga_id==carga.id,ReceiptLine.artigo==row['artigo'],ReceiptLine.lote==row['lote'])).all()
-                if any(remaining(db,line)>0 for line in pending_lines):
+            # The operation lock also covers receipt confirmation and putaway.
+            if (guard_entire_load and carga.id not in checked_loads) or (not guard_entire_load and compensate_order is None):
+                pending_query = select(ReceiptLine).join(Receipt).where(
+                    Receipt.status == 'confirmed', Receipt.carga_id == carga.id
+                )
+                if not guard_entire_load:
+                    pending_query = pending_query.where(ReceiptLine.artigo == artigo, ReceiptLine.lote == lote)
+                if any(remaining(db, line) > 0 for line in db.scalars(pending_query)):
+                    if guard_entire_load:
+                        raise InventoryError(
+                            f'O ajuste positivo da carga {carga.codigo} foi bloqueado porque ainda há paletes por arrumar. '
+                            'Conferir a receção e a identidade física antes de rever a contagem.'
+                        )
                     raise InventoryError('Há receção por arrumar desta carga/grupo. Usar arrumação e nova conferência, sem duplicar paletes por ajuste.')
+                checked_loads.add(carga.id)
             location=db.scalar(select(Location).where(Location.codigo==row['scope'].local))
             if not location or not location.active: raise InventoryError('Destino do ajuste inexistente/inativo.')
             if not is_floor(location.codigo):

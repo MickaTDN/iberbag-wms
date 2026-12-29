@@ -127,8 +127,17 @@ Verificações antes de aplicar:
 - Quantidade não negativa e capacidade final de uma palete por posição; Chão ilimitado.
 - Aumento apenas numa posição ativa/válida, associado a carga real com data conhecida
   e artigo/lote compatível. Nunca criar carga/data para fazer o ajuste passar.
-- Se ainda houver receção por arrumar para a mesma carga/grupo, usar a arrumação e
-  nova conferência antes do ajuste positivo, evitando registar as mesmas paletes duas vezes.
+- Em Iberbag/Ovar, qualquer aumento por inventário fica bloqueado enquanto a carga
+  tiver paletes de receção confirmada por arrumar. A regra abrange artigos ou lotes
+  diferentes e compensações administrativas. Cessa automaticamente quando deixa
+  de existir saldo por arrumar. Se a arrumação alterar uma posição já contada,
+  é necessária nova contagem. Os ajustes negativos e de outras cargas mantêm
+  as validações habituais. Esta medida conservadora é temporária e será reavaliada
+  quando existir o circuito administrativo de correção de entradas confirmadas.
+- Nos restantes contextos operacionais, mantém-se a verificação de receção por
+  arrumar para a mesma carga, artigo e lote nos ajustes positivos comuns.
+- Uma única aprovação só pode propor um artigo por lote. A validação consulta as
+  associações existentes do contexto e verifica em conjunto os aumentos propostos.
 
 Os ajustes confirmados não são editáveis nem elimináveis, incluindo através de SQL
 sob as proteções da aplicação. Uma aprovação repetida não duplica ajustes. Falhas

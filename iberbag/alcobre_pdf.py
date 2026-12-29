@@ -38,9 +38,13 @@ def _memory_limit():
     return handle  # Retained until worker exit; kill-on-close, process memory cap.
 
 def _extract(content):
+    from pypdf import apply_configuration
+    # Keep the existing 4 MiB decompression limit active for the whole parse.
+    with apply_configuration(zlib_maximum_output_length=4*1024*1024):
+        return _extract_configured(content)
+
+def _extract_configured(content):
     from pypdf import PdfReader
-    import pypdf.filters
-    pypdf.filters.ZLIB_MAX_OUTPUT_LENGTH = 4*1024*1024
     reader = PdfReader(BytesIO(content), strict=True)
     if reader.is_encrypted: raise ValueError('PDF cifrado: transcrição manual necessária.')
     root = reader.trailer['/Root']

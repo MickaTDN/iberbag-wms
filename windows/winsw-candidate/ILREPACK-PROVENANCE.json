@@ -1,0 +1,251 @@
+{
+  "advisories": [
+    {
+      "advisories": [],
+      "name": "ILRepack",
+      "version": "2.0.49"
+    },
+    {
+      "advisories": [],
+      "name": "dotnet-ilrepack",
+      "version": "2.0.49"
+    },
+    {
+      "advisories": [],
+      "name": "Mono.Cecil",
+      "version": "0.11.5"
+    },
+    {
+      "advisories": [],
+      "name": "Mono.Cecil.Mdb",
+      "version": "0.11.5"
+    },
+    {
+      "advisories": [],
+      "name": "Mono.Cecil.Pdb",
+      "version": "0.11.5"
+    },
+    {
+      "advisories": [],
+      "name": "BamlParser",
+      "version": "1.0.1"
+    },
+    {
+      "advisories": [],
+      "name": "fasterflect",
+      "version": "3.0.0"
+    },
+    {
+      "advisories": [],
+      "name": "SourceLink",
+      "version": "1.1.0"
+    },
+    {
+      "advisories": [],
+      "name": "Microsoft.SourceLink.GitHub",
+      "version": "1.0.0"
+    },
+    {
+      "advisories": [],
+      "name": "Microsoft.NETFramework.ReferenceAssemblies",
+      "version": "1.0.3"
+    },
+    {
+      "advisories": [],
+      "name": "Microsoft.NETFramework.ReferenceAssemblies.net40",
+      "version": "1.0.3"
+    },
+    {
+      "advisories": [],
+      "name": "YamlDotNet",
+      "version": "18.1.2"
+    },
+    {
+      "advisories": [],
+      "name": "log4net",
+      "version": "3.6.0"
+    },
+    {
+      "advisories": [],
+      "name": "System.Reflection.Emit.ILGeneration",
+      "version": "4.7.0"
+    },
+    {
+      "advisories": [],
+      "name": "System.Reflection.Emit.Lightweight",
+      "version": "4.7.0"
+    },
+    {
+      "advisories": [],
+      "name": "Microsoft.SourceLink.Common",
+      "version": "1.0.0"
+    },
+    {
+      "advisories": [],
+      "name": "Microsoft.Build.Tasks.Git",
+      "version": "1.0.0"
+    }
+  ],
+  "cecil_source_commit": "f1e34ee26009be4d22a523552c55878d80b62f98",
+  "config_a": "c9c114f457fe157a387a738736030e4ad856c4de0602b663645ce00caea4c795",
+  "config_b": "c9c114f457fe157a387a738736030e4ad856c4de0602b663645ce00caea4c795",
+  "determinism_risk": "ILRepack retains random GUID fallback when renamed types collide; no such fallback logged in this run.",
+  "input_a": {
+    "WinSW.Core.dll": "b709c1998609f8137b27528a7425ed692440b77f0eb67cdd7ee2af4ab939160a",
+    "WinSW.Plugins.dll": "ae3122266a60246990a067b7887a871421bfc3c07c44f6f31101c9f6fc8e26ec",
+    "WinSW.exe": "732ad89dc893330f403de013e6ce5c77e6dff18d0582813e27e2ff47962d69ab",
+    "YamlDotNet.dll": "4adb2cb562a3c418c584d1203d29a1431398ce454aa92fb6272545d6acb792cb",
+    "log4net.dll": "4cbc32e107de32852f5a8c0f84ea5f1366c55ae80c042c4fb0842b1f9d8acb19"
+  },
+  "input_b": {
+    "WinSW.Core.dll": "b709c1998609f8137b27528a7425ed692440b77f0eb67cdd7ee2af4ab939160a",
+    "WinSW.Plugins.dll": "ae3122266a60246990a067b7887a871421bfc3c07c44f6f31101c9f6fc8e26ec",
+    "WinSW.exe": "732ad89dc893330f403de013e6ce5c77e6dff18d0582813e27e2ff47962d69ab",
+    "YamlDotNet.dll": "4adb2cb562a3c418c584d1203d29a1431398ce454aa92fb6272545d6acb792cb",
+    "log4net.dll": "4cbc32e107de32852f5a8c0f84ea5f1366c55ae80c042c4fb0842b1f9d8acb19"
+  },
+  "license_inventory": {
+    "BamlParser": "MIT",
+    "Fasterflect": "Apache-2.0",
+    "ILRepack": "Apache-2.0",
+    "Mono.Cecil and symbols": "MIT",
+    "SourceLink (build helper)": "Apache-2.0"
+  },
+  "nuget_repository_signature_sha256": "1F4B311D9ACC115C8DC8018B5A49E00FCE6DA8E2855F9F014CA6F34570BC482D",
+  "output_a": {
+    "cli_flags": "0x1",
+    "coff_timestamp": 2598944432,
+    "debug_directory_size": 0,
+    "entrypoint_token": "0x600000a",
+    "machine": "0x8664",
+    "mvid": "c75ab19e-2b12-4e53-bd93-aa9ea659e750",
+    "sha256": "94c9193eb4ca72d09aeb11a2d52460b0debbbc00cae96d3f3f5043649fd2dcd1"
+  },
+  "output_b": {
+    "cli_flags": "0x1",
+    "coff_timestamp": 2598944432,
+    "debug_directory_size": 0,
+    "entrypoint_token": "0x600000a",
+    "machine": "0x8664",
+    "mvid": "c75ab19e-2b12-4e53-bd93-aa9ea659e750",
+    "sha256": "94c9193eb4ca72d09aeb11a2d52460b0debbbc00cae96d3f3f5043649fd2dcd1"
+  },
+  "packages": [
+    {
+      "catalog_sha512": "m3sKI2XaE8rG+VbEgXVlXknM2emXajrIRD002xD7aVYPBGhE6Ye80EvhOzcQHb4mOwdYmZjmeUetwfcF6xMtGA==",
+      "dependencies": [],
+      "id": "BamlParser",
+      "license_files": [],
+      "matching_tool_dlls": {
+        "tools/net10.0/any/BamlParser.dll": [
+          "lib/net6.0/BamlParser.dll"
+        ]
+      },
+      "metadata": {
+        "authors": "Timotei Dolean",
+        "copyright": "2014 yck1509, 2015 Timotei Dolean",
+        "license": "MIT",
+        "licenseUrl": "https://licenses.nuget.org/MIT",
+        "projectUrl": "https://github.com/timotei/bamlparser"
+      },
+      "package_sha256": "2075df0251ff8eeef5c111f028b3d009bb12a83ea10e1f3c54d3b0e3c2938bc6",
+      "version": "1.0.1"
+    },
+    {
+      "catalog_sha512": "E33/keeywhsVxoxh3TfniNi9jPvv0fiK4M0L5lhzFkpJkpqWiCOlEyFrHWCCfWWLqujneKt2e2TK6hMj3a7CFA==",
+      "dependencies": [
+        {
+          "exclude": "Build,Analyzers",
+          "id": "System.Reflection.Emit.ILGeneration",
+          "version": "4.7.0"
+        },
+        {
+          "exclude": "Build,Analyzers",
+          "id": "System.Reflection.Emit.Lightweight",
+          "version": "4.7.0"
+        }
+      ],
+      "id": "fasterflect",
+      "license_files": [],
+      "matching_tool_dlls": {
+        "tools/net10.0/any/Fasterflect.dll": [
+          "lib/netstandard20/Fasterflect.dll",
+          "lib/netstandard20/netstandard20/Fasterflect.dll"
+        ]
+      },
+      "metadata": {
+        "authors": "Buu Nguyen, Morten Mertner, Bernard Dijk",
+        "copyright": null,
+        "license": "Apache-2.0",
+        "licenseUrl": "https://licenses.nuget.org/Apache-2.0",
+        "projectUrl": "https://github.com/buunguyen/fasterflect"
+      },
+      "package_sha256": "50ac3bbc8a9910a3878c768c714a89e514a047d1e40870069301c01ec0697426",
+      "version": "3.0.0"
+    },
+    {
+      "catalog_sha512": "PBKDAfOv7vNE2Ed+7ewp6z0ubGXDP/7zxsU+fu/Mql159+7VZ6Bj3uN59us/HX8CL42mjQTvfa5WSeAnKn+Wtg==",
+      "dependencies": [],
+      "id": "SourceLink",
+      "license_files": [],
+      "matching_tool_dlls": {},
+      "metadata": {
+        "authors": "Cameron Taggart",
+        "copyright": null,
+        "license": null,
+        "licenseUrl": "http://www.apache.org/licenses/LICENSE-2.0",
+        "projectUrl": "http://ctaggart.github.io/SourceLink/"
+      },
+      "package_sha256": "fe7b7fea3e8afffe52d3b696c6fb74e4ec1adb4a1304ab846681c3823c5e445e",
+      "version": "1.1.0"
+    },
+    {
+      "catalog_sha512": "IVNou4W5UgGCD9yOe1sSIg/nIH+7EoQvf8Gal+33B8yW2EJUowntgTGnAvXb1QwgXTGDv5xQOjX7oueZxYVhtA==",
+      "dependencies": [
+        {
+          "id": "Microsoft.SourceLink.Common",
+          "version": "1.0.0"
+        },
+        {
+          "id": "Microsoft.Build.Tasks.Git",
+          "version": "1.0.0"
+        }
+      ],
+      "id": "Microsoft.SourceLink.GitHub",
+      "license_files": [],
+      "matching_tool_dlls": {},
+      "metadata": {
+        "authors": "Microsoft",
+        "copyright": "\u00a9 Microsoft Corporation. All rights reserved.",
+        "license": "Apache-2.0",
+        "licenseUrl": "https://licenses.nuget.org/Apache-2.0",
+        "projectUrl": "https://github.com/dotnet/sourcelink"
+      },
+      "package_sha256": "ed426f8c7989659d800d7dbd1c4da5d05b1f1e70b8d483d4970c118b95ef3109",
+      "version": "1.0.0"
+    }
+  ],
+  "patch_sha256": "84082c52ef2e8148266bd706b30926c33754df16e54ad0fc38b56152bba5d622",
+  "release_tag_commit": "787e1b2a74117ae9ae1555160f74db8ff1a78bc6",
+  "scope": "Linux cross-build, .NET Framework 4.8 x64; no functional tests",
+  "sdk": "10.0.405",
+  "source_commit": "944f999ca21ead4f0268f2934c6a704701565bba",
+  "tool_package_catalog_sha512": "/o4gc6oOnVVxDlUjumBuEpVFgL00ZR7wTFxWgd3fBAt8MQjW+bKrNLDSF1OTF1jQ9oanhJE8PkQEZOCa/5pptA==",
+  "tool_package_sha256": "8b63229b4ce30b949fb9cb082039bd8ef61e2059a8fafbfb0bfe93f41234143c",
+  "tool_payload_hashes": {
+    "tools/net10.0/any/BamlParser.dll": "a6baa78999c94717daacfad19b68c908f3d7a508730e25bc8e867a6ddde049ca",
+    "tools/net10.0/any/DotnetToolSettings.xml": "8b3412360f137863264cd93e31dc440bdc15f59ec47df81747e957f1c2409d40",
+    "tools/net10.0/any/Fasterflect.dll": "01980b9799c3e7261b5bd6e52c50118e641f6aadde18cc70933261df7047f032",
+    "tools/net10.0/any/ILRepackTool.deps.json": "c91485bbf5f1239b678c52c42e70d6bc752e6649fc362862172511a869a974f8",
+    "tools/net10.0/any/ILRepackTool.dll": "454c481cb8a7ab843062df2280aa44b713adad6192a2a3758f8ed913d0f78e00",
+    "tools/net10.0/any/ILRepackTool.runtimeconfig.json": "9929b431c511cd481d00371132aa941de30887c132c26965da8ee5597bc04c7f",
+    "tools/net10.0/any/Mono.Cecil.Mdb.dll": "4e8384f64e94702c8a4e4cc5da37b43d9de2f2f6932c3b64faf915cde7607d86",
+    "tools/net10.0/any/Mono.Cecil.Mdb.pdb": "cefded732da5d41ab89ed4d5786950cd38834b9944a9a1032fd6d77b11a8026c",
+    "tools/net10.0/any/Mono.Cecil.Pdb.dll": "fe313b5241165dac19f939e45e12c62f63f5333ecfcf9db1070517099f39ca7f",
+    "tools/net10.0/any/Mono.Cecil.Pdb.pdb": "b808b858370cfcf78f6c311de2e89f56fc26736b3a42a8bf3e0d879a58748921",
+    "tools/net10.0/any/Mono.Cecil.dll": "9b0eddc6daec1bb6e8f215a109d9df9be1b2ddf996759004843975695889a474",
+    "tools/net10.0/any/Mono.Cecil.pdb": "508d6dddd08dc9e826dc7cb9ed5fe006bf104fc5e0badb7ac2544c6baab0ce79",
+    "tools/net10.0/any/README.md": "82a877e7b2a2170c655b300d597bd0c7eecbb0e54bb370618dfee32793bc1e9c"
+  },
+  "tool_source_commit": "490dbf971ccbaa9e4e29f71176f690a2a2cb926d"
+}

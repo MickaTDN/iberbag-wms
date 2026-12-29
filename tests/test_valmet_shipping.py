@@ -371,16 +371,46 @@ def test_shipping_backup_restores_ledger_positions_documents_and_history(valmet,
     send(target,actor,ident)
     assert physical(target)==1
 
+def assert_valmet_pdf_header(page):
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    # pypdf may group text on the same baseline into one extracted line.
+    assert page.extract_text().split()[:2]==['Valmet','02/01/2027']
+    # The first two text drawing operations must still contain the exact
+    # header fields, on the same baseline and at the original page positions.
+    header=[]
+    matrix=None
+    font_size=None
+    for operands,operator in page.get_contents().operations:
+        if operator==b'cm':
+            assert tuple(map(float,operands))==pytest.approx((1,0,0,1,0,0),abs=0.01)
+        elif operator==b'Tm':
+            matrix=tuple(map(float,operands))
+        elif operator==b'Tf':
+            font_size=float(operands[1])
+        elif operator==b'Tj':
+            header.append((str(operands[0]),matrix,font_size))
+            if len(header)==2:
+                break
+    assert [field[0] for field in header]==['Valmet','02/01/2027']
+    date_x=194*mm-stringWidth('02/01/2027','WMSVera',11)
+    assert header[0][1]==pytest.approx((1,0,0,1,16*mm,280*mm),abs=0.01)
+    assert header[1][1]==pytest.approx((1,0,0,1,date_x,280*mm),abs=0.01)
+    assert [field[2] for field in header]==[11,11]
+
+
 def test_shipping_pdf_and_reference_rules_on_windows_sqlite_without_writes():
     from datetime import datetime
     from iberbag.valmet_pdf import render_pdf
     plan=dict(payload=dict(reference='FICTÍCIO',destination='DESTINO'),selections=[dict(unit=dict(kind='caixas',number='TEST',local='A2'),materials={'A':1,'B':1},physical=1)])
     pdf=PdfReader(BytesIO(render_pdf(1,1,plan,datetime(2027,1,2))))
-    assert pdf.pages[0].extract_text().splitlines()[:2]==['Valmet','02/01/2027']
+    assert_valmet_pdf_header(pdf.pages[0])
     plan['selections'][0]['materials']={f'LOTE-FICTICIO-{i:03d}-'+('X'*60):1 for i in range(100)}
     many=PdfReader(BytesIO(render_pdf(1,1,plan,datetime(2027,1,2))))
     assert len(many.pages)>1
-    assert all(page.extract_text().splitlines()[:2]==['Valmet','02/01/2027'] for page in many.pages)
+    for page in many.pages:
+        assert_valmet_pdf_header(page)
     assert s.references(['GT FICT','CMR FICT'])==['GT FICT','CMR FICT']
     for refs in ([],['FICT'],['GT FICT','GT FICT']):
         with pytest.raises(v.ReceivingError):s.references(refs)

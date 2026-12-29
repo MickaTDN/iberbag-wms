@@ -17,6 +17,27 @@ function Assert-Protected([string]$Path) {
         if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $write) -and $sid -notin @('S-1-5-18','S-1-5-32-544')) { throw 'Writable by another identity' }
     }
 }
+function Get-DDNWinSWPins {
+    return @{file='WinSW.DDN.SELF-BUILT.NET48.exe';sha256='3e61664e8351883df59f4d1ffa36885dc3a09bee37f5038f4c3cb8562b896627';configSha256='44c1c7db40a19c6dfe9fd9e7b13f33921e1aa4d62f48b4eae5a0b1df6eee8d90'}
+}
+function Assert-DDNWinSWPair([string]$Binary) {
+    $pins=Get-DDNWinSWPins
+    Assert-Protected (Split-Path -Parent $Binary)
+    foreach($path in @($Binary,($Binary+'.config'))){
+        Assert-Protected $path
+        $item=Get-Item -LiteralPath $path -Force
+        if($item.PSIsContainer -or $item.LinkType){throw 'WinSW file type'}
+    }
+    if((Get-FileHash -Algorithm SHA256 -LiteralPath $Binary).Hash -ine $pins.sha256){throw 'WinSW binary changed'}
+    if((Get-FileHash -Algorithm SHA256 -LiteralPath ($Binary+'.config')).Hash -ine $pins.configSha256){throw 'WinSW config changed'}
+}
+function Assert-DDNTrackedWinSWPair([string]$Binary,$Files) {
+    $pins=Get-DDNWinSWPins
+    Assert-DDNWinSWPair $Binary
+    if(-not $Files -or -not $Files.PSObject.Properties[$Binary] -or -not $Files.PSObject.Properties[($Binary+'.config')] -or
+       $Files.PSObject.Properties[$Binary].Value -ine $pins.sha256 -or
+       $Files.PSObject.Properties[($Binary+'.config')].Value -ine $pins.configSha256){throw 'WinSW registration hashes differ'}
+}
 function Invoke-DDNHttps([Uri]$Uri,[bool]$CheckRevocation) {
     $old=[Net.ServicePointManager]::CheckCertificateRevocationList
     try {
@@ -71,18 +92,21 @@ try {
         throw 'Only rehearsal'
     }
     if (@($config.services).Count -ne 3) { throw 'Three dedicated services required' }
+    $pins=Get-DDNWinSWPins
+    $sourceHost=Join-Path (Join-Path $deployment 'components') $pins.file
+    Assert-DDNTrackedWinSWPair $sourceHost $config.files
     $seen=@()
     foreach($entry in $config.services) {
         if ($entry.name -notin $required -or $entry.name -in $seen) { throw 'Unknown/duplicate service' }
         $seen+=$entry.name
         $binary=[IO.Path]::GetFullPath($entry.binary)
-        if (-not $binary.StartsWith($deployment+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Binary outside DDN deployment' }
+        $expected=Join-Path (Join-Path $deployment 'services') ($entry.name+'.exe')
+        if($binary -ine $expected -or $entry.binary -ine $binary){throw 'Binary outside DDN deployment'}
         $prefix='"'+$binary+'"'
-        if (-not $entry.imagePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or ($entry.imagePath.Length -gt $prefix.Length -and $entry.imagePath[$prefix.Length] -ne ' ')) { throw 'Unquoted or different executable' }
-        $parent=Split-Path $binary
-        while($parent -ne $deployment) { Assert-Protected $parent; $parent=Split-Path $parent }
-        Assert-Protected $entry.binary
-        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $entry.binary).Hash -ne $entry.sha256) { throw 'Binary changed' }
+        if($entry.imagePath -cne $prefix){throw 'Unquoted or different executable'}
+        if($entry.sha256 -ine $pins.sha256 -or $entry.config -ine ($binary+'.config') -or
+           $entry.config_sha256 -ine $pins.configSha256){throw 'WinSW registration hashes differ'}
+        Assert-DDNTrackedWinSWPair $binary $config.files
         $service=Get-CimInstance Win32_Service -Filter "Name='$($entry.name)'"
         if (-not $service -or $service.StartMode -ne 'Auto' -or $service.PathName -cne $entry.imagePath -or $service.StartName -cne $entry.account) { throw 'Service identity differs' }
         if ($entry.account -cne "NT SERVICE\$($entry.name)" -and ($production -or $entry.account -cne 'NT AUTHORITY\LocalService')) { throw 'Privileged service account refused' }
@@ -112,6 +136,9 @@ try {
     }
     $confirmation=if($production){'DDN PRODUCAO'}else{'DDN ENSAIO'}
     if ((Read-Host "Confirme $Action apenas DDN. Escreva $confirmation") -cne $confirmation) { exit 0 }
+    # Revalidate the original and every pair after interactive confirmation.
+    Assert-DDNTrackedWinSWPair $sourceHost $config.files
+    foreach($entry in $config.services){Assert-DDNTrackedWinSWPair $entry.binary $config.files}
     $order=$required
     if ($Action -in @('Stop','Restart')) {
         foreach($name in @($order[2],$order[1],$order[0])) {
@@ -143,7 +170,7 @@ try {
     }
 } catch {
     $reason=$_.Exception.Message
-    $known=@('Reparse point','Inherited ACL','Untrusted owner','Writable by another identity','Only rehearsal','Three dedicated services required','Unknown/duplicate service','Binary outside DDN deployment','Binary changed','Unquoted or different executable','Service identity differs','Privileged service account refused','External service dependency','Unsafe URL','Unhealthy endpoint','Existing firewall rule preserved','Existing shortcut preserved')
+    $known=@('Reparse point','Inherited ACL','Untrusted owner','Writable by another identity','Only rehearsal','Three dedicated services required','Unknown/duplicate service','Binary outside DDN deployment','Binary changed','WinSW binary changed','WinSW config changed','WinSW file type','WinSW registration hashes differ','Unquoted or different executable','Service identity differs','Privileged service account refused','External service dependency','Unsafe URL','Unhealthy endpoint','Existing firewall rule preserved','Existing shortcut preserved')
     if ($reason -notin $known) { $reason=$_.Exception.GetType().Name }
     if ($_.TargetObject -in @('Get-Acl','Get-Item','Assert-Protected','Get-CimInstance','ConvertFrom-Json')) { $reason+=' '+$_.TargetObject }
     Write-Host ('DDN_DIAGNOSTIC:'+ $reason)

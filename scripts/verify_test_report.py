@@ -576,6 +576,10 @@ REQUIRED_WINDOWS.update({'test_windows_service_profile.test_service_profile_clea
 REQUIRED_POSTGRES.add('test_postgres_distribution.test_offline_preview_import_reconciliation_and_no_overwrite')
 REQUIRED_WINDOWS.add('test_postgres_distribution.test_offline_preview_import_reconciliation_and_no_overwrite')
 
+
+REQUIRED_POSTGRES.update({'test_winsw_distribution.test_audit_covers_selected_runtime_and_merger_without_exceptions','test_winsw_distribution.test_powershell_dual_pins_agree_with_distribution_lock'})
+REQUIRED_WINDOWS.update({'test_winsw_distribution.test_audit_covers_selected_runtime_and_merger_without_exceptions','test_winsw_distribution.test_powershell_dual_pins_agree_with_distribution_lock','test_winsw_distribution_native.test_exact_pair_and_reproduction_rejects_tampering','test_winsw_distribution_native.test_package_component_selection_keeps_pair_and_provenance_without_building_zip','test_ddn_management.test_provisioner_copies_protected_winsw_pair_without_installing'})
+
 def verify(path, backend, required=None):
     raw = Path(path).read_bytes()
     # This XML is generated locally by pytest, never accepted from uploads/users.

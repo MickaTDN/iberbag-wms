@@ -83,15 +83,14 @@ partilhado antes de movimentar stock.
 
 ## Bloqueios registados na candidata
 
-- O empacotamento Windows de ambos os canais está bloqueado por
-  [GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h).
-  O WinSW fixado inclui YamlDotNet 8.1.2. A versão oficial WinSW 2.15.0,
-  consultada nesta avaliação, ainda fixa a mesma dependência. É preciso
-  aprovar e ensaiar um host com a correção antes de gerar o ZIP.
-- A auditoria Python assinala pypdf 6.21.4
-  ([GHSA-vxwm-8m4v-3m2w](https://github.com/advisories/GHSA-vxwm-8m4v-3m2w)).
-  A correção em revisão autónoma precisa de aprovação e regressões na
-  candidata. Manter a validação de limites PDF de Alcobre.
+- A candidata de segurança DDN seleciona o WinSW próprio net48 x64 com YamlDotNet
+  18.1.2 e ILRepack 2.0.49, condicionado à reprodução independente e verificação
+  dos hashes exatos do EXE/config e da evidência de integridade SCM. Ver
+  [receita e limites](DDN_WINSW_CANDIDATA.md). Os dois canais de empacotamento final
+  continuam por executar.
+- A correção pypdf 7.4.2 foi integrada seletivamente nesta candidata, mantendo
+  limites de segurança e validações PDF. A auditoria Python continua bloqueada por
+  Pillow 13.0.0 (CVE-2026-137940); não existe exceção.
 - Para Cosmopak, conferir no armazém as posições individuais abreviadas como
   corredor e andar, os lotes por identificar, as caixas que exigem comprovativo
   e os valores reais da coluna Inc. nas entradas. O inventário de abertura

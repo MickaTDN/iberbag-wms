@@ -10,6 +10,19 @@ function Write-DDNNew([string]$Path,[string]$Text){
     $stream=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try{$bytes=[Text.Encoding]::UTF8.GetBytes($Text);$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
 }
+function Copy-DDNWinSWPair([string]$Source,[string]$Destination) {
+    Assert-DDNWinSWPair $Source
+    Assert-Protected (Split-Path -Parent $Destination)
+    if((Test-Path -LiteralPath $Destination) -or (Test-Path -LiteralPath ($Destination+'.config'))){
+        Stop-DDNInstall 'DDN_EXISTING_HOST_PAIR'
+    }
+    # Exclusive creation; never overwrite another service or its sidecar.
+    [IO.File]::Copy($Source,$Destination,$false)
+    Set-DDNPrivateAcl $Destination 'S-1-5-32-544' 'FullControl'
+    [IO.File]::Copy(($Source+'.config'),($Destination+'.config'),$false)
+    Set-DDNPrivateAcl ($Destination+'.config') 'S-1-5-32-544' 'FullControl'
+    Assert-DDNWinSWPair $Destination
+}
 function Set-DDNPostgresDataAcl([string]$DataDirectory,[string]$MarkerPath,[string]$Sid) {
     foreach($item in @((Get-Item -LiteralPath $DataDirectory)) + @(Get-ChildItem -LiteralPath $DataDirectory -Recurse -Force)){
         $rights=if($item.FullName -ieq $MarkerPath){'Read'}else{'Modify'}
@@ -119,8 +132,11 @@ try {
     $tokens=$null;$errors=$null
     $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'gestao.ps1'),[ref]$tokens,[ref]$errors)
     if($errors.Count){Stop-DDNInstall 'DDN_GUARD_INVALID'}
-    $definition=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-Protected'},$true)
-    Invoke-Expression $definition.Extent.Text
+    foreach($functionName in @('Assert-Protected','Get-DDNWinSWPins','Assert-DDNWinSWPair')){
+        $definition=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $functionName},$true)
+        if(-not $definition){Stop-DDNInstall 'DDN_GUARD_INVALID'}
+        Invoke-Expression $definition.Extent.Text
+    }
     $mode=if($ProductionOffice){'production-office'}else{'homologacao'}
     $rootName=if($ProductionOffice){'DDN WMS Producao'}else{'DDN WMS Ensaio'}
     $dataName=if($ProductionOffice){'DDNWMS-Producao'}else{'DDNWMS-Ensaio'}
@@ -212,10 +228,17 @@ try {
     $framework=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full')
     if(-not $framework -or [int]$framework.GetValue('Release') -lt 528040){Stop-DDNInstall 'DDN_FRAMEWORK_48_REQUIRED'}
     $framework.Dispose()
-    $winsw=Join-Path $Root 'components\WinSW.NET462.exe'
-    Assert-Protected $winsw
-    if((Get-FileHash -Algorithm SHA256 -LiteralPath $winsw).Hash -ne 'e139f9c1dec5c87a0f51a01668b6cc819286c26b8d26c21c6a2ac128993496c6'){Stop-DDNInstall 'DDN_HOST_HASH'}
-    $bundled=Read-DDNJson (Join-Path $Root 'components\BUNDLED.json')
+    $pins=Get-DDNWinSWPins
+    $winsw=Join-Path (Join-Path $Root 'components') $pins.file
+    Assert-DDNWinSWPair $winsw
+    $bundledPath=Join-Path $Root 'components\BUNDLED.json';Assert-Protected $bundledPath
+    $bundled=Read-DDNJson $bundledPath
+    $winswProof=Join-Path $Root 'components\WinSW.PROVENIENCIA.json';Assert-Protected $winswProof
+    if($bundled.winsw_kind -cne 'ddn-self-built-ilrepack' -or
+       $bundled.winsw_file -cne $pins.file -or $bundled.winsw_sha256 -ine $pins.sha256 -or
+       $bundled.winsw_config_file -cne ($pins.file+'.config') -or $bundled.winsw_config_sha256 -ine $pins.configSha256 -or
+       $bundled.winsw_provenance_file -cne 'WinSW.PROVENIENCIA.json' -or
+       (Get-FileHash -Algorithm SHA256 -LiteralPath $winswProof).Hash -ine $bundled.winsw_provenance_sha256){Stop-DDNInstall 'DDN_HOST_HASH'}
     $caddy=Join-Path $Root 'components\caddy.exe';Assert-Protected $caddy
     if((Get-FileHash -Algorithm SHA256 -LiteralPath $caddy).Hash -ne $bundled.caddy_sha256){Stop-DDNInstall 'DDN_CADDY_HASH'}
     # PostgreSQL binaries come from a separately reviewed official vendor bundle.
@@ -333,10 +356,12 @@ try {
     $serviceDir=Join-Path $Root 'services'
     if(Test-Path -LiteralPath $serviceDir){Stop-DDNInstall 'DDN_EXISTING_DIRECTORY'}
     New-Item -ItemType Directory -Path $serviceDir | Out-Null
+    Set-DDNPrivateAcl $serviceDir 'S-1-5-32-544' 'FullControl'
+    Assert-Protected $serviceDir
     $entries=@()
     foreach($name in $names){
         $exe=Join-Path $serviceDir ($name+'.exe')
-        Copy-Item -LiteralPath $winsw -Destination $exe -ErrorAction Stop
+        Copy-DDNWinSWPair $winsw $exe
         $xml=New-Object Xml.XmlDocument
         $xml.AppendChild($xml.CreateElement('service'))|Out-Null
         $values=@{id=$name;name=$name;description=("DDN WMS - "+$mode);workingdirectory=$Root;startmode='Manual';stoptimeout='90 sec';resetfailure='1 day'}
@@ -352,10 +377,14 @@ try {
         $e=$xml.CreateElement('logpath');$e.InnerText=$logPath;$xml.DocumentElement.AppendChild($e)|Out-Null
         $log=$xml.CreateElement('log');$log.SetAttribute('mode','roll-by-size');$xml.DocumentElement.AppendChild($log)|Out-Null
         $failure=$xml.CreateElement('onfailure');$failure.SetAttribute('action','restart');$failure.SetAttribute('delay','10 sec');$xml.DocumentElement.AppendChild($failure)|Out-Null
-        Write-DDNNew (Join-Path $serviceDir ($name+'.xml')) $xml.OuterXml
+        $xmlPath=Join-Path $serviceDir ($name+'.xml')
+        Write-DDNNew $xmlPath $xml.OuterXml
+        Set-DDNPrivateAcl $xmlPath 'S-1-5-32-544' 'FullControl'
+        Assert-Protected $xmlPath
+        Assert-DDNWinSWPair $exe
         & $exe install *> $null
         if($LASTEXITCODE -ne 0){Stop-DDNInstall 'DDN_SCM_INSTALL_FAILED'}
-        $entry=@{name=$name;binary=$exe;sha256='e139f9c1dec5c87a0f51a01668b6cc819286c26b8d26c21c6a2ac128993496c6';imagePath=('"'+$exe+'"');account=('NT SERVICE\'+$name);sid=$null}
+        $entry=@{name=$name;binary=$exe;sha256=$pins.sha256;config=($exe+'.config');config_sha256=$pins.configSha256;imagePath=('"'+$exe+'"');account=('NT SERVICE\'+$name);sid=$null}
         $entries+=$entry
         $sid=(New-Object Security.Principal.NTAccount('NT SERVICE',$name)).Translate([Security.Principal.SecurityIdentifier]).Value
         Set-DDNPrivateAcl $logPath $sid 'Modify'
@@ -414,12 +443,15 @@ try {
     foreach($path in @('DDN_WMS_SERVICE.json','DDN_Caddyfile')){Set-DDNPrivateAcl (Join-Path $Root $path) $entries[1].sid 'Read'}
     # Caddy configuration needs only HTTPS identity read, not WMS secret access.
     Set-DDNPrivateAcl (Join-Path $Root 'DDN_Caddyfile') $entries[2].sid 'Read'
-    $tracked=@($secret,$winsw,$caddy,$postgres,$pgctl,$control,$approvalPath,(Join-Path $Root 'DDN_Caddyfile'),(Join-Path $Root 'DDN_WMS_SERVICE.json'),(Join-Path $Root 'windows\service_bootstrap.py'),(Join-Path $Root 'iberbag\windows_service.py'),(Join-Path $Root 'iberbag\windows_credentials.py'),(Join-Path $Root 'windows\segredo_servico.ps1'))+@((Get-ChildItem -LiteralPath $serviceDir -File).FullName)
+    $tracked=@($secret,$winsw,($winsw+'.config'),$winswProof,$bundledPath,(Join-Path $Root 'windows\components.lock.json'),$caddy,$postgres,$pgctl,$control,$approvalPath,(Join-Path $Root 'DDN_Caddyfile'),(Join-Path $Root 'DDN_WMS_SERVICE.json'),(Join-Path $Root 'windows\service_bootstrap.py'),(Join-Path $Root 'iberbag\windows_service.py'),(Join-Path $Root 'iberbag\windows_credentials.py'),(Join-Path $Root 'windows\segredo_servico.ps1'))+@((Get-ChildItem -LiteralPath $serviceDir -File).FullName)
     $tracked+=@($networkPath,$markerPath)
     if($restore){$tracked+=@($restorePath,$sealedProof,(Join-Path $Root 'iberbag\windows_restore.py'))}
     if($ProductionOffice){$tracked+=@((Join-Path $tls 'server.crt'),(Join-Path $tls 'server.key'))}
     if($crl){$tracked+=@($crlFile,(Join-Path $tls 'issuer.crt'),(Join-Path $tls 'server.crt'))}
     $hashes=@{};foreach($path in $tracked){$hashes[$path]=(Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash}
+    # Verify both bytes and ACL after granting strictly read/execute to the services.
+    Assert-DDNWinSWPair $winsw
+    foreach($entry in $entries){Assert-DDNWinSWPair $entry.binary}
     # Enable automatic start only after identities, credentials and profiles exist.
     foreach($entry in $entries){
         $service=Get-CimInstance Win32_Service -Filter ("Name='"+$entry.name+"'")
@@ -435,6 +467,8 @@ try {
     if($crl){$registration.crl=$crl}
     Write-DDNNew $pending ($registration|ConvertTo-Json -Depth 6)
     Set-DDNPrivateAcl $pending $entries[1].sid 'Read'
+    Assert-DDNWinSWPair $winsw
+    foreach($entry in $entries){Assert-DDNWinSWPair $entry.binary}
     foreach($entry in $entries){Start-Service -Name $entry.name -ErrorAction Stop;(Get-Service $entry.name).WaitForStatus('Running',[TimeSpan]::FromSeconds(30))}
     $ready=$false
     for($i=0;$i -lt 12;$i++){

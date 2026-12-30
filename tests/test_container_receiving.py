@@ -96,7 +96,11 @@ def test_container_places_reserves_counts_and_releases_only_on_shipment(restrict
         activate(owner, admin, slot)
     report = container_receiving.preview('FICTÍCIO', 'A;completa;2\nA;incompleta;1', 'A=4;B=5')
     with scoped(engine, 1) as db:
-        registered = container_receiving.register(db, operator, 'a'*32, report, container_receiving.fingerprint(report))
+        digest = container_receiving.fingerprint(report)
+        with pytest.raises(ReceivingError) as denied:
+            container_receiving.register(db, operator, 'a'*32, report, digest)
+        assert denied.value.status == 403
+        registered = container_receiving.register(db, admin, 'a'*32, report, digest)
         ids = db.scalars(select(ContainerPallet.id).where(ContainerPallet.receipt_id==registered).order_by(ContainerPallet.id)).all()
         def event(i, key, kind, slot=None, user=operator):
             return container_receiving.move(db, user, key*32, ids[i], kind, 'Confirmação fictícia', slot)

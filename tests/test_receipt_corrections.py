@@ -431,3 +431,42 @@ def test_exact_and_article_only_lines_in_one_order_require_line_choice(warehouse
         exact=next(choice for choice in options if choice['lot']=='LOTE')
         receiving.confirm_receipt(db,admin,receipt,1,{line.id:[(order,exact['line_id'])]})
         assert commercial.allocations(db,receipt)[0][2].id==exact['line_id']
+
+
+def test_office_http_revision_pdf_and_operator_arrangement(restricted_web):
+    app, _, engine, _, users, tokens=restricted_web
+    admin=users['admin'][0]
+    with Session(engine) as db:
+        receipt,(line,)=receive(db,admin)
+        line_id=line.id
+        original=db.get(ReceiptDocument,receipt).pdf
+    path=f'/receipts/{receipt}'
+    with TestClient(app,follow_redirects=False) as client:
+        token,csrf=tokens['admin']
+        client.cookies.set('wms_session',token)
+        fields=dict(csrf=csrf,context_id='1',revision='0',line_id=str(line_id),kind='identity',quantity='1',
+                    request_key=token_hex(16),reason='Prova fictícia',evidence='Etiqueta fictícia',article='NOVO',lot='NOVO-L')
+        preview=client.post(path+'/correction',data=dict(fields,action='preview'))
+        assert preview.status_code==200 and 'Confirmar correção' in preview.text
+        applied=client.post(path+'/correction',data=dict(fields,action='apply'))
+        assert applied.status_code==303
+        assert client.post(path+'/correction',data=dict(fields,action='apply')).headers['location']==applied.headers['location']
+        assert client.get(path+'/document.pdf').content==original
+        revised=client.get(path+'/correction/1/document.pdf')
+        assert revised.status_code==200 and revised.content!=original
+        assert 'Consultar original arquivado (histórico)' in client.get(path).text
+
+        token,csrf=tokens['operador']
+        client.cookies.set('wms_session',token)
+        assert client.get(path+'/correction/1/document.pdf').content==revised.content
+        assert 'NOVO-L' in client.get('/putaway').text
+        with Session(engine) as db:
+            target=db.scalar(select(ReceiptLine.id).where(ReceiptLine.artigo=='NOVO'))
+        arrangement=dict(csrf=csrf,context_id='1',request_key=token_hex(16),line_id=str(target),local='Chão',quantidade='1')
+        assert client.post('/putaway/review',data=dict(arrangement,revision='0')).status_code==409
+        draft=client.post('/putaway/review',data=dict(arrangement,revision='1'))
+        assert draft.status_code==303
+        assert client.post(draft.headers['location']+'/confirm',data=dict(csrf=csrf,context_id='1')).status_code==303
+    with Session(engine) as db:
+        row=db.scalar(select(Stock).where(Stock.lote=='NOVO-L'))
+        assert row.quantidade==1 and row.local=='Chão'

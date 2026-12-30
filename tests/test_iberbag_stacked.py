@@ -211,18 +211,21 @@ def test_stacked_restricted_runtime_sql_guards_context_permissions_and_csrf(rest
         response=client.post('/putaway/review',data=base,follow_redirects=False);assert response.status_code==303
         assert client.get(f'/putaway/{ident}/document.pdf').content==client.get(f'/putaway/{ident}/document.pdf').content
         assert 'Sobrepostas' in client.get('/stock').text
+        assert client.get('/dispatches/new').status_code==403
+        assert client.get('/receipts/new').status_code==403
+        client.cookies.set('wms_session',tokens['admin'][0])
         form=client.get('/dispatches/new').text
         assert 'checked' not in re.search(r'<input[^>]+name="stacked_0"[^>]*>',form).group()
         assert 'name="stacked"' not in client.get('/receipts/new').text
-        saved=client.post('/dispatches/save',data={'csrf':tokens['operador'][1],'context_id':'1','request_key':secrets.token_hex(16),'customer':'Fictício','channel':'normal','lote_0':'LOT','quantidade_0':'1','stacked_0':'1'},follow_redirects=False)
+        saved=client.post('/dispatches/save',data={'csrf':tokens['admin'][1],'context_id':'1','request_key':secrets.token_hex(16),'customer':'Fictício','channel':'normal','lote_0':'LOT','quantidade_0':'1','stacked_0':'1'},follow_redirects=False)
         assert saved.status_code==303
         outgoing=int(saved.headers['location'].split('/')[-1])
-        valid={'csrf':tokens['operador'][1],'context_id':'1','version':'1'}
+        valid={'csrf':tokens['admin'][1],'context_id':'1','version':'1'}
         assert client.post(f'/dispatches/{outgoing}/review',data=valid,follow_redirects=False).status_code==303
         assert client.post(f'/dispatches/{outgoing}/confirm',data=valid,follow_redirects=False).status_code==303
         assert client.get(f'/dispatches/{outgoing}/document.pdf').content==client.get(f'/dispatches/{outgoing}/document.pdf').content
         with Session(runtime) as db:assert db.scalar(select(m.Stock.quantidade).where(m.Stock.stacked.is_(True)))==1
-        order=int(client.post('/dispatches/save',data={'csrf':tokens['operador'][1],'context_id':'1','request_key':secrets.token_hex(16),'customer':'Fictício','channel':'normal','lote_0':'LOT','quantidade_0':'1'},follow_redirects=False).headers['location'].split('/')[-1])
+        order=int(client.post('/dispatches/save',data={'csrf':tokens['admin'][1],'context_id':'1','request_key':secrets.token_hex(16),'customer':'Fictício','channel':'normal','lote_0':'LOT','quantidade_0':'1'},follow_redirects=False).headers['location'].split('/')[-1])
         with Session(runtime) as db:assert not d.lines(db,order)[0].stacked and db.get(m.DispatchOrder,order).typed_selection
         client.cookies.set('wms_session',tokens['admin'][0])
         response=client.post('/context',data={'csrf':tokens['admin'][1],'selected_context':'2'},follow_redirects=False)

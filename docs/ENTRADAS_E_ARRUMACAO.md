@@ -167,3 +167,82 @@ Regra Iberbag/Ovar atual: consultar [Paletes sobrepostas](IBERBAG_PALETES_SOBREP
 O tipo integra a identidade do saldo; a seleção FIFO não mistura tipos e os
 formulários atuais bloqueiam stock insuficiente do tipo escolhido. Os pendentes e
 os documentos históricos permanecem preservados.
+
+## Revisões de entradas confirmadas Iberbag/Ovar
+
+O escritório abre a entrada confirmada e escolhe **Corrigir entrada confirmada**.
+Só um Administrador pode registar, editar ou confirmar entradas e saídas
+administrativas. A arrumação, a transferência e as operações físicas autorizadas
+continuam disponíveis ao operador.
+
+Selecionar o grupo e a quantidade comprovada. Para stock já arrumado, selecionar
+a posição e o grupo observados. Rever e confirmar com motivo e prova. A correção
+de artigo ou lote conserva o total recebido, o tipo e a posição. Um aumento de
+quantidade cria saldo por arrumar. Uma redução numa estante só a liberta quando
+a declaração de conferência física comprova a ausência da palete. Os grupos
+normais e sobrepostos do mesmo artigo/lote são distintos.
+
+Se houver atribuições ou preparações já descontadas sem saldo comprovado para a
+correção, o escritório recebe uma ocorrência. Reservas e transferências pendentes
+devem ser resolvidas antes de corrigir. A receção pode atribuir unidades novas ou
+corrigidas por arrumar a pendentes compatíveis. O escritório decide em empates,
+conflitos entre pedidos por artigo e por lote, ou ordens concorrentes com data
+por confirmar. Uma correção já arrumada que encontre pendentes fica bloqueada
+para reconciliação física. Os descontos e atribuições anteriores são preservados.
+
+Imprimir apenas a revisão atual. Os PDFs e movimentos anteriores ficam no
+histórico. As tarefas antigas são invalidadas. Se uma posição continuar atribuída
+a uma tarefa antiga, só o cancelamento administrativo existente, com prova de
+posição vazia, pode libertá-la. Quando a folha ou a posição muda, voltar a rever
+antes de confirmar. Os ajustes positivos por inventário continuam bloqueados
+até terminar a arrumação da carga.
+
+A atualização para `ddn_0028` segue o procedimento existente de backup cifrado,
+restauro reconciliado e atualização autorizada. Reaplicar os privilégios runtime
+pelo utilitário de manutenção para incluir a consulta e inserção restritas aos
+livros novos. As revisões e os PDFs são conciliados pelo restauro existente.
+
+### Reconciliação após revisão Iberbag/Ovar
+
+A revisão aditiva `ddn_0029` preserva os documentos e movimentos anteriores.
+Uma ocorrência retira da disponibilidade o grupo daquela posição. Quando a
+ocorrência só identifica a linha, ficam bloqueados o saldo dessa linha e o
+grupo correspondente da mesma carga. As reservas e atribuições anteriores
+mantêm-se. FIFO, recolhas, transferências e conclusão física revalidam o bloqueio.
+
+Com `ddn_0030`, o Administrador só resolve uma ocorrência de stock disponível
+com uma linha de contagem posterior aprovada que identifique o artigo, lote,
+carga, tipo e quantidade efetiva na posição afetada. Juntar a identificação
+verificada e a referência da prova documental. Se houve movimentos após a
+contagem, aprovar uma nova conferência. Quando o próprio inventário alterou
+o stock, fazer uma nova contagem do saldo já reconciliado. A prova fica
+ligada à ocorrência e à linha de contagem no backup.
+
+Ocorrências que afetam material atribuído, descontado ou sem stock físico
+identificável mantêm o bloqueio até existir prova própria do circuito comercial.
+As resoluções antigas ficam no histórico. O bloqueio é reaplicado até existir
+prova conforme a regra atual. O bloqueio de aumentos por inventário em cargas
+por arrumar continua em vigor.
+
+Uma transferência mantém a origem comprovável quando a arrumação de uma
+palete tem ligações confirmadas por toda a cadeia, cada grupo é unitário e
+não há movimentos concorrentes, junções, divisões, ajustes ou outras
+origens. Os grupos de origem ambígua continuam a gerar ocorrência.
+
+Em **Arrumações**, abrir a tarefa antiga que ainda detém a atribuição
+da estante partilhada. Para a identidade original, confirmar a presença e a
+etiqueta. Se a palete única da tarefa foi corrigida enquanto aguardava
+confirmação, indicar o artigo e o lote observados e juntar prova. A nova
+tarefa recebe a atribuição no lugar e arquiva o PDF de arrumação. A tarefa
+original fica no histórico. Se a revisão, a identidade ou o saldo forem
+ambíguos, conservar o bloqueio para conferência. Usar o cancelamento físico
+exclusivamente quando a posição estiver de facto vazia.
+
+O escritório pode editar ou confirmar rascunhos históricos de operadores com
+motivo explícito e registo da intervenção. A autoria original fica no
+rascunho. A confirmação identifica o responsável efetivo.
+
+Na pré-visualização de pendentes, aplicar cada escolha antes de escolher na
+linha seguinte. A confirmação de um novo rascunho Iberbag exige o digest da
+pré-visualização e recusa um plano desatualizado. O documento revisto distingue a quantidade original da guia
+da classificação comprovada e assinala os conjuntos de duas paletes físicas.

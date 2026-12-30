@@ -13,6 +13,7 @@ from test_transfer import pg_databases,docker_client
 from test_ddn_contexts import scoped
 from test_security_regressions import restricted_web
 from conftest import BACKUP_PASSWORD
+from conftest import confirm_reviewed_receipt
 
 
 def activate(engine,actor,code='A101'):
@@ -31,7 +32,7 @@ def logistics_fixture(engine):
 
 def receive(engine,actor,ctx=1,qty=1,code=None):
     with scoped(engine,ctx) as db:
-        ident=r.save_receipt(db,actor,secrets.token_hex(16),code or secrets.token_hex(8),'2026-01-01',[('ART','LOT',str(qty))]);r.confirm_receipt(db,actor,ident,1)
+        ident=r.save_receipt(db,actor,secrets.token_hex(16),code or secrets.token_hex(8),'2026-01-01',[('ART','LOT',str(qty))]);confirm_reviewed_receipt(db,actor,ident,1)
         return db.scalar(select(m.ReceiptLine.id).where(m.ReceiptLine.receipt_id==ident))
 
 
@@ -226,7 +227,7 @@ def test_shared_migration19_and_encrypted_restore_preserve_history_and_pending_o
     with engine.connect() as conn:before=transfer.inventory(transfer.read_data(conn))
     folder=tmp_path/'before20';backup.backup(engine,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)
     assert backup.restore(verified,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0027'
+    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0030'
     with engine.connect() as conn:assert transfer.inventory(transfer.read_data(conn))==before
     activate(engine,actor);activate(engine,actor,'A102');logistics_fixture(engine)
     order=prepare(engine,actor);other=receive(engine,actor,3);pending=hold(engine,actor,other,3,'A102')

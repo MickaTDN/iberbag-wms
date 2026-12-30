@@ -43,7 +43,7 @@ Antes de cada alteração, consultar o código e apenas a documentação relevan
 - **Iberbag:** stock agrupado por artigo + lote + carga + localização, medido em paletes e sem ID individual obrigatório; pesquisa de stock por artigo, lote e localização (não por carga). Na lista, não expor carga/data; no detalhe, apresentar carga, data e arrumador se conhecidos. FIFO por entrada da carga, com desempate determinístico e reservas respeitadas; operador não escolhe arbitrariamente paletes. Não inventar lotes, datas, arrumadores ou localizações em falta.
 - **Outros clientes (processos específicos ainda a desenvolver):** Valmet inclui paletes, caixas de madeira individualizadas, rolos e saídas para LAB; Cosmopak usa caixas por palete completa/incompleta; NKT identifica paletes por PEG individual; Alcobre identifica bobines individualmente, sem obrigar a artigo/lote. Estas diferenças **não** devem ser reduzidas ao modelo de paletes agrupadas da Iberbag. Confirmar os requisitos particulares na tarefa antes de implementar.
 - **Fase 2A:** menus por cliente/contexto ativo; operações apenas para processos habilitados; Localizações em Definições administrativas. Cargas recebidas com data efetiva a partir de 2027 recebem referência automática na confirmação (`27-001`, depois `28-001`). A sequência é **por cliente proprietário e ano**, partilhada entre os seus armazéns, **não global entre clientes**. Fica explicitamente corrigida a referência antiga à numeração global. O livro de números emitidos é imutável; referências históricas não são renumeradas. Ver `docs/DDN_FASE2A.md`.
-- **Pendentes Iberbag por artigo sem lote:** representam material ainda a receber. Não reservar do stock existente. Na confirmação da receção, associar automaticamente quando só há uma encomenda pendente compatível, exigir seleção administrativa quando há várias e encaminhar os excedentes para a arrumação normal. Em contentores por medidas, manter paletes de medida única completas ou incompletas sem caixas obrigatórias e paletes mistas com composição explícita. A localização, a reserva e a expedição operam sobre uma unidade física. Ver `docs/ETAPA7_PENDENTES_E_PROCESSOS_EXCEL.md`.
+- **Pendentes Iberbag por artigo sem lote:** representam material ainda a receber. Não reservar do stock existente. Na confirmação da receção, associar automaticamente por data de carregamento mais próxima entre pendentes equivalentes. Exigir escolha administrativa em caso de empate, conflito entre artigo sem lote e lote específico, ou concorrência com pendente histórico sem data. Encaminhar os excedentes para a arrumação normal. Em contentores por medidas, manter paletes de medida única completas ou incompletas sem caixas obrigatórias e paletes mistas com composição explícita. A localização, a reserva e a expedição operam sobre uma unidade física. Ver `docs/ETAPA7_PENDENTES_E_PROCESSOS_EXCEL.md`.
 - **Stock inicial Cosmopak** usa a folha STOCK e o catálogo físico comum. Conservar uma identidade por palete e confirmar posições individuais de corredor e andar. O lote ou as caixas por comprovar impedem a expedição automática. As quantidades de receções confirmadas são sugestões com evidência, sujeitas a revisão humana. Ver `docs/COSMOPAK_STOCK_INICIAL.md`.
 
 ## Segurança, integridade e migrações
@@ -69,10 +69,24 @@ Antes de cada alteração, consultar o código e apenas a documentação relevan
 
 ## Iberbag após ensaio físico no Clevo
 
+- Em Iberbag/Ovar, Entradas e Saídas administrativas e as correções exigem
+  Administrador no servidor e no domínio. O operador mantém as ações físicas
+  autorizadas, as contagens e a comunicação de divergências.
+- A partir de `ddn_0028`, corrigir entradas confirmadas por revisão compensatória
+  com motivo, evidência, PDF arquivado e revalidação dos saldos. Manter as linhas,
+  movimentos e documentos originais. Uma revisão invalida tarefas de arrumação
+  anteriores. A partir de `ddn_0030`, confirmar novos rascunhos com o digest
+  da pré-visualização. Só reconciliar stock disponível com contagem de identidade
+  corrente e específica. Manter bloqueado material atribuído ou descontado
+  que exija prova do circuito comercial.
+  Preservar integralmente o bloqueio de aumentos por inventário em cargas com
+  saldo por arrumar. Ver `docs/ENTRADAS_E_ARRUMACAO.md`.
 - Em saídas comerciais Iberbag/Ovar, selecionar FIFO por tipo, partilhando a
   disponibilidade entre as linhas da preparação. Confirmar só as unidades
   atribuídas. Registar o restante em Pendentes na mesma transação e arquivar o PDF.
-  Entradas normais satisfazem primeiro os pendentes compatíveis mais antigos.
+  Na entrada, aplicar a prioridade pela data de carregamento e pedir decisão
+  administrativa apenas nos conflitos definidos acima. Cada escolha consome
+  os saldos simulados das linhas seguintes. Preservar atribuições anteriores.
   Uma entrada assinalada como sobreposta satisfaz apenas pendentes desse tipo e encaminha os conjuntos restantes para Chão. Entradas sem esta marca nunca satisfazem pendentes sobrepostos.
 - Guias novas usam referência de saída gerada e data de carregamento. A recolha
   continua separada do desconto contabilístico. PDFs já arquivados mantêm os bytes.

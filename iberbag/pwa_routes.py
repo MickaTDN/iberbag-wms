@@ -45,9 +45,11 @@ def tasks(request:Request,context_id:int,db=Depends(database)):
             add('PACKING',h.reference,h.packing_id,h.version,lines,h.stage)
     else:
         from .receiving import remaining
+        from .receipt_corrections import version as receipt_revision
         for rec in db.scalars(select(m.Receipt).where(m.Receipt.status=='confirmed').order_by(m.Receipt.id)):
-            lines=[dict(id=l.id,version=rec.version,article=l.artigo,lot=l.lote,quantity=remaining(db,l),location=None,status='Aguarda arrumação') for l in db.scalars(select(m.ReceiptLine).where(m.ReceiptLine.receipt_id==rec.id)) if remaining(db,l)>0]
-            if lines:add('Arrumação',rec.code,rec.id,rec.version,lines,'Pendente')
+            version = rec.version + receipt_revision(db,rec.id)
+            lines=[dict(id=l.id,version=version,article=l.artigo,lot=l.lote,quantity=remaining(db,l),location=None,status='Aguarda arrumação') for l in db.scalars(select(m.ReceiptLine).where(m.ReceiptLine.receipt_id==rec.id)) if remaining(db,l)>0]
+            if lines:add('Arrumação',rec.code,rec.id,version,lines,'Pendente')
         for order in db.scalars(select(m.DispatchOrder).where(m.DispatchOrder.office.is_(True),m.DispatchOrder.status=='confirmed').order_by(m.DispatchOrder.id)):
             if db.get(m.PreparationCompletion,order.id) or db.get(m.PreparationCompensation,order.id):continue
             lines=[]

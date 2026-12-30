@@ -12,14 +12,15 @@ from test_receiving import warehouse
 from test_ddn_contexts import scoped, add_context
 from test_transfer import docker_client, pg_databases
 from conftest import login_data, BACKUP_PASSWORD
+from conftest import confirm_reviewed_receipt
 from test_security_regressions import restricted_web
 
 
 def entry(engine, actor, scope=1, year=2027, key=None):
     with scoped(engine, scope) as db:
         ident = receiving.save_receipt(db, actor, key or secrets.token_hex(16), '', f'{year}-01-01', [('ART', 'LOT', '1')])
-        receiving.confirm_receipt(db, actor, ident, 1)
-        receiving.confirm_receipt(db, actor, ident, 1)
+        confirm_reviewed_receipt(db, actor, ident, 1)
+        confirm_reviewed_receipt(db, actor, ident, 1)
         return db.get(Receipt, ident).code
 
 
@@ -45,16 +46,16 @@ def test_concurrent_numbering_retry_and_rollback(warehouse,monkeypatch):
     assert set(codes) == {'27-001','27-002','27-003','27-004'}
     with scoped(engine) as db:
         ident = receiving.save_receipt(db, actor, secrets.token_hex(16), '', '2027-01-01', [('ART','LOT','1')])
-        with pytest.raises(receiving.ReceivingError):receiving.confirm_receipt(db, accounts['other'][0], ident, 1)
+        with pytest.raises(receiving.ReceivingError):confirm_reviewed_receipt(db, accounts['other'][0], ident, 1)
         assert db.scalar(select(func.count()).select_from(LoadNumber)) == 4
         from iberbag import commercial
         original=commercial.allocate_incoming
         def fail(*args):raise RuntimeError('Fictitious failure after allocation')
         monkeypatch.setattr(commercial,'allocate_incoming',fail)
-        with pytest.raises(RuntimeError):receiving.confirm_receipt(db,actor,ident,1)
+        with pytest.raises(RuntimeError):confirm_reviewed_receipt(db,actor,ident,1)
         assert db.scalar(select(func.count()).select_from(LoadNumber)) == 4
         monkeypatch.setattr(commercial,'allocate_incoming',original)
-        receiving.confirm_receipt(db,actor,ident,1)
+        confirm_reviewed_receipt(db,actor,ident,1)
         assert db.get(Receipt,ident).code=='27-005'
     assert entry(engine, actor) == '27-006'
     for sql in ('DELETE FROM load_numbers','UPDATE load_numbers SET number=900','TRUNCATE load_numbers'):
@@ -72,7 +73,7 @@ def test_legacy_collision_all_warehouses_and_unchanged_references(warehouse):
     with scoped(engine,scope) as db:assert db.scalar(select(Carga.codigo)) == '27-001'
     with scoped(engine) as db:
         ident=receiving.save_receipt(db,actor,secrets.token_hex(16),'ANTIGA','2026-01-01',[('A','L','1')])
-        receiving.confirm_receipt(db,actor,ident,1)
+        confirm_reviewed_receipt(db,actor,ident,1)
         assert db.get(Receipt,ident).code == 'ANTIGA'
 
 

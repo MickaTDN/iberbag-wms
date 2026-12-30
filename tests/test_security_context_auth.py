@@ -12,6 +12,7 @@ from iberbag import contexts, receiving, transferring
 from iberbag.warehouse_settings import add_corridor
 from iberbag.security import get_session
 from conftest import login_data
+from conftest import confirm_reviewed_receipt
 from test_receiving import warehouse
 from test_transfer import pg_databases
 
@@ -96,7 +97,7 @@ def test_restricted_runtime_can_write_contextual_stock_but_not_physical_claims_o
         with scoped(runtime,other) as db:
             add_corridor(db,'admin','T',1,1)
             receipt=receiving.save_receipt(db,actor,secrets.token_hex(16),'FICTÍCIA','2020-01-01',[('ART','LOT','2')])
-            receiving.confirm_receipt(db,actor,receipt,1)
+            confirm_reviewed_receipt(db,actor,receipt,1)
             from iberbag.database import ReceiptLine
             line=db.scalar(select(ReceiptLine.id).where(ReceiptLine.receipt_id==receipt))
             putaway=receiving.review_putaway(db,actor,secrets.token_hex(16),line,'Chão','2')

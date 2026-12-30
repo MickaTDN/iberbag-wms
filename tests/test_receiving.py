@@ -1,4 +1,5 @@
 from conftest import BACKUP_PASSWORD
+from conftest import confirm_reviewed_receipt
 from conftest import login_data
 from legacy_catalogue import seed_legacy_catalogue
 import re
@@ -38,8 +39,10 @@ def warehouse(pg_databases):
 
 def receive(engine, actor, qty=2, code=None):
     with Session(engine) as db:
+        if db.get(User, actor).role != 'admin':
+            actor = db.scalar(select(User.id).where(User.username == 'admin'))
         receipt = ops.save_receipt(db, actor, secrets.token_hex(16), code or secrets.token_hex(8), '2026-01-10', [('ART', 'LOT', str(qty))])
-        ops.confirm_receipt(db, actor, receipt, 1)
+        confirm_reviewed_receipt(db, actor, receipt, 1)
         line = db.scalar(select(ReceiptLine.id).where(ReceiptLine.receipt_id == receipt))
         return receipt, line
 
@@ -50,20 +53,20 @@ def draft(engine, actor, line, local='Chão', qty=1):
 
 
 def test_reception_review_edit_confirm_and_duplicate(warehouse):
-    engine, accounts = warehouse; actor = accounts['operador'][0]
+    engine, accounts = warehouse; actor = accounts['admin'][0]
     with Session(engine) as db:
         key = secrets.token_hex(16)
         ident = ops.save_receipt(db, actor, key, 'NOVA', '2026-01-10', [('A', 'L1', '2'), ('B', 'L2', '3')])
         assert ops.save_receipt(db, actor, key, 'NOVA', '2026-01-10', [('A', 'L1', '2'), ('B', 'L2', '3')]) == ident
         assert db.scalar(select(func.count()).select_from(Carga)) == 0
         ops.save_receipt(db, actor, key, 'NOVA', '2026-01-11', [('A', 'L', '4')], ident, 1)
-        with pytest.raises(ops.ReceivingError): ops.confirm_receipt(db, actor, ident, 1)
-        ops.confirm_receipt(db, actor, ident, 2)
-        ops.confirm_receipt(db, actor, ident, 2)
+        with pytest.raises(ops.ReceivingError): confirm_reviewed_receipt(db, actor, ident, 1)
+        confirm_reviewed_receipt(db, actor, ident, 2)
+        confirm_reviewed_receipt(db, actor, ident, 2)
         assert db.scalar(select(func.count()).select_from(Carga)) == 1
         assert db.scalar(select(func.count()).select_from(Stock)) == 0
         receipt = db.get(Receipt, ident)
-        assert receipt.receiver == 'operador' and receipt.confirmed_at is not None
+        assert receipt.receiver == 'admin' and receipt.confirmed_at is not None
         assert db.get(Carga, receipt.carga_id).funcionario is None
         assert db.scalar(select(func.count()).select_from(Audit).where(Audit.action == 'CONFIRMAR_ENTRADA')) == 1
     with pytest.raises(ops.ReceivingError): receive(engine, actor, code='NOVA')
@@ -167,7 +170,7 @@ def test_ui_permissions_and_stock_traceability(warehouse):
     try:
         with TestClient(app) as client, TestClient(app) as other:
             assert client.get('/receipts', follow_redirects=False).status_code == 303
-            for c, role in [(client, 'operador'), (other, 'other')]:
+            for c, role in [(client, 'admin'), (other, 'operador')]:
                 assert c.post('/login', data=login_data(c, {'username': role, 'password': accounts[role][1]}), follow_redirects=False).status_code == 303
             form = client.get('/receipts/new'); csrf = field(form, 'csrf')
             data = dict(csrf=csrf, request_key=field(form, 'request_key'), code='UI-CARGA', received_on='2026-01-10', artigo_0='UI-ART', lote_0='UI-LOT', quantidade_0='2')
@@ -175,8 +178,13 @@ def test_ui_permissions_and_stock_traceability(warehouse):
             assert 'Rever entrada' in response.text
             url = str(response.url).split('testserver')[1]
             assert client.post(url + '/confirm', data={}, headers={'content-type': 'application/x-www-form-urlencoded'}).status_code == 403
-            assert other.post(url + '/confirm', data={'csrf': field(other.get('/receipts/new'), 'csrf'), 'version': '1'}).status_code == 403
-            assert client.post(url + '/confirm', data={'csrf': csrf, 'version': '1'}).status_code == 200
+            assert other.post(url + '/confirm', data={'csrf': field(other.get('/'), 'csrf'), 'version': '1'}).status_code == 403
+            digest = field(response, 'preview_digest')
+            assert client.post(url + '/confirm', data={
+                'csrf': csrf, 'version': '1', 'preview_digest': digest,
+            }).status_code == 200
+            client = other  # The office confirms the entry and the operator arranges it.
+            csrf = field(client.get('/'), 'csrf')
             assert 'UI-ART' in client.get('/putaway').text
             page = client.get('/putaway')
             data = dict(csrf=csrf, request_key=field(page, 'request_key'), line_id=field(page, 'line_id'), local='Chão', quantidade='2')
@@ -218,13 +226,13 @@ def test_verified_upgrade_preserves_legacy_data(warehouse, pg_databases, tmp_pat
 
 
 def test_permissions_disabled_user_and_draft_owner(warehouse):
-    engine, accounts = warehouse; actor = accounts['operador'][0]; other = accounts['other'][0]
+    engine, accounts = warehouse; actor = accounts['admin'][0]; other = accounts['other'][0]
     with Session(engine) as db:
         ident = ops.save_receipt(db, actor, secrets.token_hex(16), 'DRAFT', '2026-01-10', [('A', 'L', '1')])
-        with pytest.raises(ops.ReceivingError) as error: ops.confirm_receipt(db, other, ident, 1)
+        with pytest.raises(ops.ReceivingError) as error: confirm_reviewed_receipt(db, other, ident, 1)
         assert error.value.status == 403
         db.get(User, actor).active = False; db.commit()
-        with pytest.raises(ops.ReceivingError) as error: ops.confirm_receipt(db, actor, ident, 1)
+        with pytest.raises(ops.ReceivingError) as error: confirm_reviewed_receipt(db, actor, ident, 1)
         assert error.value.status == 403
         assert db.get(Receipt, ident).status == 'draft'
 
@@ -311,7 +319,7 @@ def test_test_transfer_preserves_operational_history(warehouse, pg_databases, tm
     assert transfer.apply(bundle, destination)['status'] == 'reconciled'
     assert transfer.reconcile(bundle, destination)['different_tables'] == []
     with Session(destination) as db:
-        assert db.get(Receipt, receipt).receiver == 'operador'
+        assert db.get(Receipt, receipt).receiver == 'admin'
         assert db.get(Putaway, ident).arranger == 'operador'
 
 

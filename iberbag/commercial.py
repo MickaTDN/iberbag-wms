@@ -18,7 +18,7 @@ def context(db, order_id):
     return db.get(CommercialPreparation, order_id)
 
 
-@operation
+@operation(administrative=True)
 def save_preparation(db, actor, key, reference, customer, channel, rows, order_id=None, version=None, *, carrier=None, loading_date=None, review=False):
     """Rows are lot, whole pallets, destination (blank for ordinary customers)."""
     key = request_key(key)
@@ -104,15 +104,24 @@ def allocated(db,line_id):
     return db.scalar(select(func.coalesce(func.sum(PendingAllocation.quantidade),0)).where(PendingAllocation.receipt_line_id==line_id))
 
 
-def pending_rows(db):
+def pending_rows(db, *, include_date=False):
+    columns = [CommercialPreparation.customer, CommercialPreparation.channel]
+    if include_date:
+        columns.append(CommercialPreparation.loading_date)
     return db.execute(select(CustomerPending,DispatchLine,DispatchOrder,CommercialPreparation).join(
         DispatchLine,DispatchLine.id==CustomerPending.line_id).join(DispatchOrder,DispatchOrder.id==DispatchLine.order_id).join(
         CommercialPreparation,CommercialPreparation.order_id==DispatchOrder.id).options(
-        load_only(CommercialPreparation.customer, CommercialPreparation.channel, raiseload=True)).order_by(CustomerPending.created_at,CustomerPending.id)).all()
+        load_only(*columns, raiseload=True)).order_by(CustomerPending.created_at,CustomerPending.id)).all()
 
 
 def incoming_plan(db, receipt_id, choices=None, *, preview=True):
-    """Allocate exact-lot orders first. Article-only orders compete for the remainder."""
+    """Keep the other contexts' workflow while enforcing Iberbag phase-one rules."""
+    from .receiving import office_only, received_pairs
+    if office_only(db):
+        pairs = received_pairs(db, receipt_id)
+        lines = db.scalars(select(ReceiptLine).where(ReceiptLine.receipt_id == receipt_id).order_by(ReceiptLine.id))
+        return office_incoming_plan(db, [(line, line.quantidade, line.id in pairs) for line in lines],
+                                    choices, preview=preview)
     choices = choices or {}
     used_choices = set()
     demands = []
@@ -172,6 +181,85 @@ def incoming_plan(db, receipt_id, choices=None, *, preview=True):
     return result
 
 
+def office_incoming_plan(db, groups, choices=None, *, preview=True):
+    from sqlalchemy import inspect
+
+    choices = choices or {}
+    demands = []
+    if 'pending_loading_date' not in db.info:
+        db.info['pending_loading_date'] = any(
+            column['name'] == 'loading_date'
+            for column in inspect(db.connection()).get_columns('commercial_preparations')
+        )
+    dated = db.info['pending_loading_date']
+    for pending, line, order, info in pending_rows(db, include_date=dated):
+        balance = pending.quantidade - satisfied(db, pending.id)
+        if balance > 0:
+            demands.append(dict(pending=pending, line=line, order=order, info=info, balance=balance,
+                                date=info.loading_date if dated else None))
+    result = []
+    used = set()
+    for received, left, stacked in groups:
+        supplied = choices.get(received.id, ())
+        supplied = [supplied] if type(supplied) is int else list(supplied)
+        while left:
+            matching = [d for d in demands if d['balance'] > 0 and d['line'].stacked == stacked
+                        and (d['line'].lote == received.lote
+                             or (not d['line'].lote and d['line'].artigo == received.artigo))]
+            if any(d['line'].artigo != received.artigo for d in matching):
+                raise ReceivingError('Pendente com artigo/lote contraditório. Reconciliar a identidade.')
+            if not matching:
+                result.append(dict(line=received, pending=None, order=None, customer='', destination='', quantidade=left))
+                break
+            orders = {d['order'].id for d in matching}
+            broad_conflict = len({bool(d['line'].lote) for d in matching}) > 1 or any(not d['date'] for d in matching)
+            if broad_conflict:
+                eligible = orders
+            else:
+                first_date = min(d['date'] for d in matching)
+                eligible = {d['order'].id for d in matching if d['date'] == first_date}
+            manual = len(eligible) > 1 or (broad_conflict and len({bool(d['line'].lote) for d in matching}) > 1)
+            if manual:
+                if preview and not supplied:
+                    options = [dict(id=d['order'].id, reference=d['order'].reference, customer=d['info'].customer,
+                                    date=d['date'], lot=d['line'].lote, destination=d['line'].destination,
+                                    line_id=d['line'].id,balance=d['balance'],
+                                    eligible=d['order'].id in eligible) for d in matching]
+                    result.append(dict(line=received, choices=options, quantidade=left))
+                    return result
+                selection = supplied.pop(0) if supplied else None
+                selected, selected_line = selection if isinstance(selection, tuple) else (selection,None)
+                if selected not in eligible or (selected_line is not None and not any(
+                    d['order'].id==selected and d['line'].id==selected_line for d in matching
+                )):
+                    raise ReceivingError('Rever e selecionar administrativamente uma encomenda pendente elegível.')
+                used.add(received.id)
+                if selected_line is None and len({bool(d['line'].lote) for d in matching if d['order'].id == selected}) > 1:
+                    raise ReceivingError('Há linhas por artigo e por lote na mesma encomenda. Selecionar a linha explicitamente.')
+            else:
+                selected = next(iter(eligible))
+                selected_line = None
+            for d in matching:
+                if d['order'].id != selected or (selected_line is not None and d['line'].id != selected_line) or not left:
+                    continue
+                take = min(left, d['balance'])
+                left -= take
+                d['balance'] -= take
+                result.append(dict(line=received, dispatch_line=d['line'], pending=d['pending'],
+                                   order=d['order'], customer=d['info'].customer,
+                                   destination=d['line'].destination, quantidade=take))
+        if supplied:
+            raise ReceivingError('As encomendas disponíveis mudaram. Rever a entrada.')
+    if choices.keys() - used:
+        raise ReceivingError('As encomendas disponíveis mudaram. Rever a entrada.')
+    return result
+
+
+def reviewed_plan_digest(plan):
+    rows = [(row['line'].id, row['pending'].id if row['pending'] else None, row['quantidade']) for row in plan]
+    return hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()
+
+
 def allocations(db,receipt_id=None):
     query=select(PendingAllocation,CustomerPending,DispatchLine,DispatchOrder,CommercialPreparation,ReceiptLine,Receipt).join(
         CustomerPending,CustomerPending.id==PendingAllocation.pending_id).join(DispatchLine,DispatchLine.id==CustomerPending.line_id).join(
@@ -183,18 +271,42 @@ def allocations(db,receipt_id=None):
     ).order_by(PendingAllocation.id)).all()
 
 
-def allocate_incoming(db,actor,receipt,choices=None):
+def allocate_incoming(db,actor,receipt,choices=None, *, preview_digest=None):
     """Called inside reception confirmation, before commit; never creates Stock rows."""
-    from .dispatching import other_active
-    for item in incoming_plan(db,receipt.id,choices,preview=False):
-        if not item['pending']:continue
-        line=item['line']
-        if item['dispatch_line'].lote and other_active(db,item['dispatch_line'],-1): raise ReceivingError('Reservas antigas interferem com pendentes deste lote. Resolver administrativamente antes da entrada.')
-        db.add(PendingAllocation(pending_id=item['pending'].id,receipt_line_id=line.id,quantidade=item['quantidade'],actor=actor.username))
-        db.add(Audit(username=actor.username,action='ATRIBUIR_PENDENTE',details=f'Pendente {item["pending"].id}; entrada {receipt.id}; linha {line.id}; {item["quantidade"]} paletes carregadas contabilisticamente; separadas a aguardar recolha.'))
-    db.flush()
-    for allocation,*_ in allocations(db,receipt.id):invalidate_group_counts(db,allocation)
+    plan = incoming_plan(db,receipt.id,choices,preview=False)
+    from .receiving import office_only
+    if (office_only(db) or preview_digest is not None) and preview_digest != reviewed_plan_digest(plan):
+        raise ReceivingError('A atribuição mudou desde a pré-visualização. Reabrir e rever a entrada.')
+    save_allocations(db, actor, receipt, plan)
     archive_receipt(db,receipt)
+
+
+def save_allocations(db, actor, receipt, plan, *, correction_id=None):
+    from .dispatching import other_active
+    from .receipt_corrections import reconciliation_available, require_line_clear
+
+    grouped = {}
+    for item in plan:
+        if not item['pending']:
+            continue
+        line, demand = item['line'], item['pending']
+        require_line_clear(db, line.id)
+        if item['dispatch_line'].lote and other_active(db, item['dispatch_line'], -1):
+            raise ReceivingError('Reservas antigas interferem com pendentes deste lote. Resolver administrativamente antes da entrada.')
+        key = (demand.id, line.id)
+        grouped[key] = grouped.get(key, 0) + item['quantidade']
+    allocation_revision = {'correction_id': correction_id} if reconciliation_available(db) else {}
+    new_allocations = []
+    for (pending_id, line_id), units in grouped.items():
+        allocation = PendingAllocation(pending_id=pending_id, receipt_line_id=line_id, quantidade=units,
+                                       actor=actor.username, **allocation_revision)
+        db.add(allocation)
+        new_allocations.append(allocation)
+        db.add(Audit(username=actor.username, action='ATRIBUIR_PENDENTE',
+                     details=f'Pendente {pending_id}; entrada {receipt.id}; linha {line_id}; {units} paletes carregadas contabilisticamente; separadas a aguardar recolha.'))
+    db.flush()
+    for allocation in new_allocations:
+        invalidate_group_counts(db, allocation)
 
 
 def archive_receipt(db,receipt):
@@ -221,7 +333,7 @@ def archive_receipt(db,receipt):
     db.add(ReceiptDocument(receipt_id=receipt.id,pdf=pdf,sha256=hashlib.sha256(pdf).hexdigest()))
 
 
-@operation
+@operation(administrative=True)
 def archive_legacy_receipt(db,actor,receipt_id):
     receipt=db.get(Receipt,receipt_id)
     if receipt is None or receipt.status!='confirmed':raise ReceivingError('Entrada confirmada não encontrada.',404)
@@ -250,6 +362,8 @@ def record_collection(db,actor,allocation_id,reason):
     item=db.get(PendingAllocation,allocation_id)
     if not item:raise ReceivingError('Atribuição inexistente.',404)
     if db.get(AllocationCollection,allocation_id):return allocation_id
+    from .receipt_corrections import require_line_clear
+    require_line_clear(db, item.receipt_line_id)
     db.add(AllocationCollection(allocation_id=allocation_id,reason=reason,actor=actor.username))
     invalidate_group_counts(db,item)
     db.add(Audit(username=actor.username,action='RECOLHA_PENDENTE',details=f'Atribuição {allocation_id}; {reason}; sem movimento de stock.'))

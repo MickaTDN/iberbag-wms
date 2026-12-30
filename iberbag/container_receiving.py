@@ -57,7 +57,7 @@ def fingerprint(report):
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-@operation
+@operation(administrative=True)
 def register(db, actor, key_value, report, reviewed_digest):
     if not enabled(db):
         raise ReceivingError('A entrada por contentor é exclusiva de Iberbag/Ovar.', 403)

@@ -39,6 +39,14 @@ def add_stock(engine, code, day='2020-01-01', qty=1, local='Chão', artigo='A', 
         return stock.id
 
 
+def second_office_actor(engine):
+    from iberbag.security import set_password
+    with Session(engine) as db:
+        actor=User(username='escritorio-ficticio',display_name='Escritório fictício',role='admin',active=True)
+        set_password(actor,secrets.token_urlsafe(24));db.add(actor);db.commit()
+        return actor.id
+
+
 def order(engine, actor, rows=None):
     with Session(engine) as db:
         return ops.save_order(db, actor, secrets.token_hex(16), 'PEDIDO FICTÍCIO', rows or [('A','L','1')])
@@ -59,7 +67,7 @@ def confirm(engine, actor, ident):
 
 
 def test_fifo_multiple_loads_locations_and_zero_rows(warehouse):
-    engine, accounts = warehouse; actor = accounts['operador'][0]
+    engine, accounts = warehouse; actor = accounts['admin'][0]
     newest = add_stock(engine, 'NEW', '2022-01-01', 2)
     old1 = add_stock(engine, 'OLD', '2020-01-01', 1, 'A101')
     old2 = add_stock(engine, 'OLD', '2020-01-01', 2, 'Chão')
@@ -71,7 +79,7 @@ def test_fifo_multiple_loads_locations_and_zero_rows(warehouse):
     check(engine,actor,ident); confirm(engine,actor,ident); confirm(engine,actor,ident)
     with Session(engine) as db:
         assert [db.get(Stock,x).quantidade for x in (old1,old2,newest)] == [0,0,1]
-        assert db.get(DispatchOrder,ident).confirmed_by == 'operador'
+        assert db.get(DispatchOrder,ident).confirmed_by == 'admin'
         assert db.scalar(select(func.count()).select_from(Audit).where(Audit.action=='CONFIRMAR_SAIDA')) == 1
     from iberbag.warehouse_settings import remove_location
     with Session(engine) as db: remove_location(db,'admin','A101')
@@ -88,7 +96,7 @@ def test_ties_are_stable_by_load_id_then_stock_id(warehouse):
 
 @pytest.mark.parametrize('missing', [True,False])
 def test_unknown_date_blocks_even_with_sufficient_dated_stock(warehouse, missing):
-    engine,accounts=warehouse; actor=accounts['operador'][0]
+    engine,accounts=warehouse; actor=accounts['admin'][0]
     add_stock(engine,'KNOWN',qty=5); add_stock(engine,'UNKNOWN',None,missing=missing)
     ident=order(engine,actor)
     with pytest.raises(ops.DispatchError,match='data de entrada'): review(engine,actor,ident)
@@ -99,7 +107,7 @@ def test_unknown_date_blocks_even_with_sufficient_dated_stock(warehouse, missing
 
 
 def test_insufficient_stock_and_atomic_multiline_review(warehouse):
-    engine,accounts=warehouse; actor=accounts['operador'][0]
+    engine,accounts=warehouse; actor=accounts['admin'][0]
     add_stock(engine,'ONE')
     ident=order(engine,actor,[('A','L','1'),('B','L2','1')])
     with pytest.raises(ops.DispatchError,match='insuficiente'): review(engine,actor,ident)
@@ -108,7 +116,7 @@ def test_insufficient_stock_and_atomic_multiline_review(warehouse):
 
 @pytest.mark.parametrize('actual', ['0','2'])
 def test_physical_discrepancy_is_durable_and_blocks_other_orders(warehouse, actual):
-    engine,accounts=warehouse; actor=accounts['operador'][0]
+    engine,accounts=warehouse; actor=accounts['admin'][0]
     add_stock(engine,'ONE',qty=5)
     ident=order(engine,actor); review(engine,actor,ident)
     with Session(engine) as db:
@@ -118,13 +126,13 @@ def test_physical_discrepancy_is_durable_and_blocks_other_orders(warehouse, actu
         assert db.get(Stock,pick.stock_id).quantidade==5
         with pytest.raises(ops.DispatchError): ops.confirm_order(db,actor,ident)
         with pytest.raises(ops.DispatchError): ops.check_order(db,actor,ident,{pick.id:'1'})
-    other=order(engine,accounts['other'][0])
-    with pytest.raises(ops.DispatchError,match='bloqueado'): review(engine,accounts['other'][0],other)
+    other=order(engine,actor)
+    with pytest.raises(ops.DispatchError,match='bloqueado'): review(engine,actor,other)
 
 
 @pytest.mark.parametrize('change', ['older','unknown','quantity','location'])
 def test_confirmation_revalidates_fifo_and_does_not_partially_update(warehouse, change):
-    engine,accounts=warehouse; actor=accounts['operador'][0]
+    engine,accounts=warehouse; actor=accounts['admin'][0]
     stock=add_stock(engine,'ONE',qty=2)
     ident=order(engine,actor); review(engine,actor,ident); check(engine,actor,ident)
     if change=='older': add_stock(engine,'OLDER','2010-01-01')
@@ -143,7 +151,7 @@ def test_confirmation_revalidates_fifo_and_does_not_partially_update(warehouse, 
 
 @pytest.mark.parametrize('same', [True,False])
 def test_concurrent_orders_or_duplicate_confirmations(warehouse,same):
-    engine,accounts=warehouse; actor=accounts['operador'][0]; other=accounts['other'][0]
+    engine,accounts=warehouse; actor=accounts['admin'][0]; other=second_office_actor(engine)
     add_stock(engine,'ONE')
     first=order(engine,actor)
     if same:
@@ -168,7 +176,7 @@ def test_concurrent_orders_or_duplicate_confirmations(warehouse,same):
 
 
 def test_rollback_on_commit_failure_and_immutable_history(warehouse):
-    engine,accounts=warehouse; actor=accounts['operador'][0]
+    engine,accounts=warehouse; actor=accounts['admin'][0]
     stock=add_stock(engine,'ONE')
     ident=order(engine,actor); review(engine,actor,ident); check(engine,actor,ident)
     with Session(engine) as db:
@@ -198,7 +206,7 @@ def test_draft_edit_version_and_invalid_quantities(warehouse):
 
 
 def test_permissions_and_conference_validation(warehouse):
-    engine,accounts=warehouse; actor=accounts['operador'][0]; other=accounts['other'][0]
+    engine,accounts=warehouse; actor=accounts['admin'][0]; other=accounts['other'][0]
     add_stock(engine,'ONE'); ident=order(engine,actor)
     with pytest.raises(ops.DispatchError) as error: review(engine,other,ident)
     assert error.value.status==403
@@ -234,7 +242,7 @@ def test_dispatch_ui_and_hidden_exhausted_stock(warehouse):
     try:
         with TestClient(app) as client:
             assert client.get('/dispatches',follow_redirects=False).status_code==303
-            client.post('/login',data=login_data(client, {'username':'operador','password':accounts['operador'][1]}))
+            client.post('/login',data=login_data(client, {'username':'admin','password':accounts['admin'][1]}))
             page=client.get('/dispatches/new'); csrf=field(page,'csrf')
             data=dict(csrf=csrf,request_key=field(page,'request_key'),reference='UI-ORDER',customer='CLIENTE FICTÍCIO',channel='normal',artigo_0='A',lote_0='L',quantidade_0='1',stock_id='999',carga='FORGED')
             response=client.post('/dispatches/save',data=data); url=str(response.url).split('testserver')[1]
@@ -248,6 +256,9 @@ def test_dispatch_ui_and_hidden_exhausted_stock(warehouse):
             assert 'stock descontado' in confirmed.text
             assert 'Não há' in client.get('/stock?artigo=A').text or '0 paletes' in client.get('/stock?artigo=A').text
             assert client.get(f'/stock/{stock}').status_code==200
+            client.post('/logout',data={'csrf':csrf})
+            client.post('/login',data=login_data(client, {'username':'operador','password':accounts['operador'][1]}))
+            assert client.get('/dispatches/new').status_code==403
             assert client.get('/settings').status_code==403
     finally: app.dependency_overrides.clear()
 
@@ -288,7 +299,7 @@ def test_upgrade_0002_preserves_history_and_positive_stock(warehouse,pg_database
 
 
 def test_multiline_confirmation_is_all_or_nothing_when_last_fifo_changes(warehouse):
-    engine,accounts=warehouse; actor=accounts['operador'][0]
+    engine,accounts=warehouse; actor=accounts['admin'][0]
     first=add_stock(engine,'ONE',artigo='A'); second=add_stock(engine,'TWO',artigo='B',lote='L2')
     ident=order(engine,actor,[('A','L','1'),('B','L2','1')]); review(engine,actor,ident); check(engine,actor,ident)
     add_stock(engine,'UNKNOWN',None,artigo='B',lote='L2')
@@ -299,7 +310,7 @@ def test_multiline_confirmation_is_all_or_nothing_when_last_fifo_changes(warehou
 
 
 def test_exhausted_unknown_date_and_other_lot_do_not_block(warehouse):
-    engine,accounts=warehouse; actor=accounts['operador'][0]
+    engine,accounts=warehouse; actor=accounts['admin'][0]
     add_stock(engine,'UNKNOWN',None,qty=0)
     add_stock(engine,'OTHER-LOT',None,lote='OUTRO')
     add_stock(engine,'KNOWN',qty=2)
@@ -308,7 +319,7 @@ def test_exhausted_unknown_date_and_other_lot_do_not_block(warehouse):
 
 
 def test_nonoverlapping_lots_can_be_in_collection_simultaneously(warehouse):
-    engine,accounts=warehouse; actor=accounts['operador'][0]; other=accounts['other'][0]
+    engine,accounts=warehouse; actor=accounts['admin'][0]; other=second_office_actor(engine)
     add_stock(engine,'ONE'); add_stock(engine,'TWO',lote='OUTRO')
     first=order(engine,actor); second=order(engine,other,[('A','OUTRO','1')])
     review(engine,actor,first); review(engine,other,second)

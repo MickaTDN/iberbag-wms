@@ -7,6 +7,7 @@ from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 from .app import database, identity, render, context, redirect
 from .valmet_import_upload import upload_form
+from .receiving import office_only
 from .receiving_routes import receiving_form, form_actor, failure, integer
 from .database import DispatchOrder, DispatchDocument, PreparationCompletion, PreparationCompensation, Stock
 from . import dispatching as service
@@ -63,12 +64,13 @@ def index(request: Request, page: int = 1, customer: str = '', destination: str 
 def new(request: Request, channel: str = 'normal', db: Session = Depends(database)):
     user, sess = identity(request, db)
     if not user: return redirect('/login')
+    if user.role != 'admin' and office_only(db): raise HTTPException(403, 'Operação reservada ao escritório.')
     return render(request, 'dispatch_form.html', context(request, user, sess, order=None, lines=[], request_key=secrets.token_hex(16),lot_options=lot_options(db),commercial=None,channel=channel if channel in ('normal','mercadona') else 'normal',destinations=destinations(db)))
 
 
 @router.post('/dispatches/save')
 def save(request: Request, data: dict = Depends(receiving_form), db: Session = Depends(database)):
-    user, sess = form_actor(request, db, data)
+    user, sess = form_actor(request, db, data, administrative=True)
     channel = data.get('channel')
     rows = [(data.get(f'lote_{i}', ''), data.get(f'quantidade_{i}', ''),
              data.get(f'destination_{i}', ''), data.get(f'stacked_{i}', '0'), data.get(f'artigo_sem_lote_{i}', '')) for i in range(20)]
@@ -104,7 +106,7 @@ def save(request: Request, data: dict = Depends(receiving_form), db: Session = D
 def import_mercadona(request: Request, data: dict = Depends(upload_form), db: Session = Depends(database)):
     from .mercadona_excel import read_table
 
-    user, sess = form_actor(request, db, data)
+    user, sess = form_actor(request, db, data, administrative=True)
     try:
         rows = [SimpleNamespace(lote=lot, quantidade=qty, destination=dest, stacked=False)
                 for lot, qty, dest in read_table(data['excel'])]
@@ -120,6 +122,7 @@ def import_mercadona(request: Request, data: dict = Depends(upload_form), db: Se
 def edit(ident: int, request: Request, db: Session = Depends(database)):
     user, sess = identity(request, db)
     if not user: return redirect('/login')
+    if user.role != 'admin' and office_only(db): raise HTTPException(403, 'Operação reservada ao escritório.')
     order = visible(db, ident, user)
     if not order.office: raise HTTPException(409,'Pedido legado: cancelar administrativamente e recriar uma preparação por lote.')
     if order.status != 'draft' or order.created_by != user.id: raise HTTPException(403)
@@ -147,7 +150,7 @@ def render_detail(request, db, user, sess, ident, error=None):
 
 @router.post('/dispatches/{ident}/review')
 def review(ident: int, request: Request, data: dict = Depends(receiving_form), db: Session = Depends(database)):
-    user, sess = form_actor(request, db, data)
+    user, sess = form_actor(request, db, data, administrative=True)
     try:
         order = visible(db,ident,user)
         if not order.office: raise HTTPException(409,'Pedido legado: cancelar administrativamente e recriar a preparação.')
@@ -159,13 +162,13 @@ def review(ident: int, request: Request, data: dict = Depends(receiving_form), d
 
 @router.post('/dispatches/{ident}/check')
 def check(ident: int, request: Request, data: dict = Depends(receiving_form), db: Session = Depends(database)):
-    user, sess = form_actor(request, db, data)
+    user, sess = form_actor(request, db, data, administrative=True)
     raise HTTPException(409,'A confirmação da preparação é feita no escritório; não existe segundo passo de recolha. Resolver pedidos legados administrativamente.')
 
 
 @router.post('/dispatches/{ident}/confirm')
 def confirm(ident: int, request: Request, data: dict = Depends(receiving_form), db: Session = Depends(database)):
-    user, sess = form_actor(request, db, data)
+    user, sess = form_actor(request, db, data, administrative=True)
     try:
         order = visible(db,ident,user)
         if not order.office: raise HTTPException(409,'Pedido legado: resolver/cancelar administrativamente; não retomar recolha antiga.')
@@ -197,7 +200,7 @@ def cancel(ident: int, request: Request, data: dict = Depends(receiving_form), d
 
 @router.post('/dispatches/{ident}/archive-document')
 def archive_legacy(ident:int,request:Request,data:dict=Depends(receiving_form),db:Session=Depends(database)):
-    user,sess=form_actor(request,db,data)
+    user,sess=form_actor(request,db,data,administrative=True)
     try:
         service.archive_legacy_document(db,user.id,ident)
         return redirect(f'/dispatches/{ident}')

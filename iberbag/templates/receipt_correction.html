@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>Corrigir entrada {{ receipt.code }}</h1>
+<p>Data efetiva {{ receipt.received_on|pt_datetime }} · Revisão atual {{ revision }}.</p>
+<p>Indicar a unidade ou quantidade comprovada. A correção de identidade conserva a quantidade e o tipo. Os aumentos seguem para arrumação. Material descontado gera uma ocorrência se a correção direta for bloqueada.</p>
+<form method="post" action="/receipts/{{ receipt.id }}/correction">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="context_id" value="{{ active_context_id }}">
+<input type="hidden" name="revision" value="{{ revision }}">
+<input type="hidden" name="request_key" value="{{ key }}">
+{% if submitted %}
+{% for field in ('line_id','stock_id','kind','quantity','article','lot','reason','evidence','rack_empty') %}
+<input type="hidden" name="{{ field }}" value="{{ submitted.get(field,'') }}">
+{% endfor %}
+{% if stock_clock is not none %}<input type="hidden" name="stock_clock" value="{{ stock_clock }}">{% endif %}
+<p>Linha #{{ submitted.line_id }} · {{ {'identity':'Identidade','increase':'Aumentar quantidade','decrease':'Reduzir quantidade'}[submitted.kind] }} · {{ submitted.quantity }} unidades · {{ submitted.article }} {{ submitted.lot }}</p>
+<p>Motivo {{ submitted.reason }}. Prova {{ submitted.evidence }}.</p>
+{% for row in candidates %}
+{% if row.choices %}
+<h2>Encomendas concorrentes</h2>
+<ul>{% for choice in row.choices %}<li>#{{ choice.id }}{% if choice.line_id %}.{{ choice.line_id }}{% endif %} · {{ choice.reference }} · {{ choice.customer }} {{ choice.destination }} · {{ choice.date or 'Data por confirmar' }} · {{ choice.lot or 'Só artigo' }} · {{ choice.balance }} pendentes{% if not choice.eligible %} · prioridade posterior{% endif %}</li>{% endfor %}</ul>
+<label>Escolhas administrativas por ordem <input name="choices" placeholder="Ex.: 12, 15.21"></label>
+{% elif row.order %}<p>{{ row.quantidade }} unidades para {{ row.order.reference }} · {{ row.customer }}.</p>{% endif %}
+{% endfor %}
+<button class="btn" type="submit" name="action" value="apply">Confirmar correção</button>
+{% else %}
+<label>Linha recebida <select name="line_id" required>{% for line in lines %}<option value="{{ line.id }}">#{{ line.id }} · {{ line.artigo }} / {{ line.lote }} · {{ 'Sobreposta' if line.received_stacked else 'Normal' }} · {{ pending[line.id] }} por arrumar</option>{% endfor %}</select></label>
+<label>Posição e grupo comprovados <select name="stock_id"><option value="">Por arrumar</option>{% for stock in placed %}<option value="{{ stock.id }}">{{ stock.local }} · {{ stock.artigo }} / {{ stock.lote }} · {{ stock.quantidade }} em stock · {{ 'Sobreposta' if stock.stacked else 'Normal' }}</option>{% endfor %}</select></label>
+<label>Operação <select name="kind"><option value="identity">Corrigir artigo ou lote</option><option value="increase">Aumentar quantidade efetiva</option><option value="decrease">Reduzir quantidade efetiva</option></select></label>
+<label>Unidades <input type="number" name="quantity" value="1" min="1" required></label>
+<label>Artigo corrigido <input name="article" maxlength="120"></label>
+<label>Lote corrigido <input name="lot" maxlength="120"></label>
+<label>Motivo <textarea name="reason" maxlength="2000" required></textarea></label>
+<label>Prova documental ou física, incluindo confirmação da posição vazia se retirar a única palete <textarea name="evidence" maxlength="2000" required></textarea></label>
+<label><input type="checkbox" name="rack_empty" value="1"> Confirmei fisicamente que a posição de estante está vazia, para uma redução.</label>
+<button class="btn" type="submit" name="action" value="preview">Rever correção</button>
+{% endif %}
+</form>
+<p><a href="/receipts/{{ receipt.id }}">Voltar à entrada</a></p>
+{% endblock %}

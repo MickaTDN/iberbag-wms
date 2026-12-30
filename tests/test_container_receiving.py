@@ -34,7 +34,7 @@ def test_container_rejects_ambiguous_mixed_composition(bad_mixed):
 
 def test_container_preview_context_and_no_stock_writes(restricted_web):
     app, owner, _, _, _, tokens = restricted_web
-    token, csrf = tokens['operador']
+    token, csrf = tokens['admin']
     data = {'csrf': csrf, 'reference': 'FICTÍCIO', 'single_measure': SINGLE, 'mixed': MIXED}
     for owner_context, status in ((1, 200), (2, 403), (3, 403)):
         with TestClient(app) as client:
@@ -58,7 +58,7 @@ def test_container_registration_is_once_and_preserves_backup(restricted_web, pg_
     from test_transfer import docker_client
 
     app, owner, engine, _, _, tokens = restricted_web
-    token, csrf = tokens['operador']
+    token, csrf = tokens['admin']
     report = container_receiving.preview('FICTÍCIO', SINGLE, MIXED)
     input_data = dict(csrf=csrf, context_id='1', reference='FICTÍCIO', single_measure=SINGLE, mixed=MIXED,
                       digest=container_receiving.fingerprint(report), request_key='a'*32)
@@ -96,7 +96,11 @@ def test_container_places_reserves_counts_and_releases_only_on_shipment(restrict
         activate(owner, admin, slot)
     report = container_receiving.preview('FICTÍCIO', 'A;completa;2\nA;incompleta;1', 'A=4;B=5')
     with scoped(engine, 1) as db:
-        registered = container_receiving.register(db, operator, 'a'*32, report, container_receiving.fingerprint(report))
+        digest = container_receiving.fingerprint(report)
+        with pytest.raises(ReceivingError) as denied:
+            container_receiving.register(db, operator, 'a'*32, report, digest)
+        assert denied.value.status == 403
+        registered = container_receiving.register(db, admin, 'a'*32, report, digest)
         ids = db.scalars(select(ContainerPallet.id).where(ContainerPallet.receipt_id==registered).order_by(ContainerPallet.id)).all()
         def event(i, key, kind, slot=None, user=operator):
             return container_receiving.move(db, user, key*32, ids[i], kind, 'Confirmação fictícia', slot)

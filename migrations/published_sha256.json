@@ -25,5 +25,12 @@
   "migrations/versions/ddn_0026_iberbag_containers.sql": "205df06cfbe7a78de42e912dea0842e35196fa1e24fd7978b87a4fc2be27e1c3",
   "migrations/versions/ddn_0026_container_shared_branch.sql": "ac7d2a5631a0c5bb502fcfa6def967dad341e7d41ed7fb60b733179d1e9b0fae",
   "migrations/versions/ddn_0026_cosmo_opening.py": "05d845b229c9855c1fbbd971d7b90217bd4ef24ee8b5e499e6fe858a9e979adb",
-  "migrations/versions/ddn_0027_office.py": "1050a0e86bd8eae4527669c88650dc437f5afe8cdc6e9903de580925a0f1aa35"
+  "migrations/versions/ddn_0027_office.py": "1050a0e86bd8eae4527669c88650dc437f5afe8cdc6e9903de580925a0f1aa35",
+  "migrations/versions/ddn_0028_receipt_correction_physical.sql": "01bdb4205976af6d09966729858bf41de9121f42fe3ec5fdda2a76967a60aaf3",
+  "migrations/versions/ddn_0028_receipt_corrections.py": "b1a0734993059a4382dc0a4c4026956bb7dbc29234106702134c63c118878808",
+  "migrations/versions/ddn_0028_receipt_corrections.sql": "e0e03e41012edb3f85eae018d06c6c3b8f446f747ec34f4a3586ed6e1c073397",
+  "migrations/versions/ddn_0029_receipt_reconciliation.py": "c94fa4308f83349f3aa64ac5106c7df934428c753cbce41f8ebe0cb4b91a10d4",
+  "migrations/versions/ddn_0029_receipt_reconciliation.sql": "10636325e95d695bfea8d1739d3afe757a8c32a138412a15428293b8324580e2",
+  "migrations/versions/ddn_0030_receipt_residuals.py": "804c0a76c9ed50ed328e66c1b602f718dd2edca98909372ee2d818b89028b547",
+  "migrations/versions/ddn_0030_receipt_residuals.sql": "bb54bed9c2b297a26810cb752d1db2a835e34e1fd196fc983cbe6a5c920bbb12"
 }

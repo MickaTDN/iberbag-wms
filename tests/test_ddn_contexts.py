@@ -1,4 +1,5 @@
 from conftest import BACKUP_PASSWORD, login_data
+from conftest import confirm_reviewed_receipt
 """Phase 1: synthetic owners/warehouses, real PostgreSQL, existing operations."""
 import secrets
 from io import BytesIO
@@ -33,7 +34,7 @@ def add_context(engine, actor, wh=1):
 def receive(engine, actor, scope=1, article='ART', lot='LOT', qty=5, code='CARGA-IGUAL'):
     with scoped(engine,scope) as db:
         ident=receiving.save_receipt(db,actor,secrets.token_hex(16),code,'2020-01-02',[(article,lot,str(qty))])
-        receiving.confirm_receipt(db,actor,ident,1)
+        confirm_reviewed_receipt(db,actor,ident,1)
         line=db.scalar(select(ReceiptLine.id).where(ReceiptLine.receipt_id==ident))
         place=receiving.review_putaway(db,actor,secrets.token_hex(16),line,'Chão',str(qty))
         receiving.confirm_putaway(db,actor,place)
@@ -176,7 +177,7 @@ def test_server_and_composite_foreign_keys_refuse_wrong_context(warehouse):
     receipt,stock=receive(engine,actor)
     with scoped(engine,other) as db:
         assert db.get(Receipt,receipt) is None
-        with pytest.raises(receiving.ReceivingError):receiving.confirm_receipt(db,actor,receipt,1)
+        with pytest.raises(receiving.ReceivingError):confirm_reviewed_receipt(db,actor,receipt,1)
         db.add(Stock(context_id=1,artigo='X',lote='Y',carga='Z',local='Chão',quantidade=1))
         with pytest.raises(ValueError,match='contexto'):db.commit()
     with engine.begin() as conn:

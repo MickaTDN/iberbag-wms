@@ -10,6 +10,7 @@ from sqlalchemy import MetaData, Table, event, select, text
 from sqlalchemy.exc import DBAPIError
 
 from conftest import BACKUP_PASSWORD
+from conftest import confirm_reviewed_receipt
 from iberbag import backup, dispatching, inventorying, receiving, transfer, transferring
 from iberbag.backup_crypto import encrypt
 from iberbag.database import (Base, ReceiptLine, Stock, DispatchDocument,
@@ -33,7 +34,7 @@ def full_history(engine, actor):
     prepared = prepare(engine, actor, 1, 7)
     with scoped(engine) as db:
         entry = receiving.save_receipt(db, actor, secrets.token_hex(16), 'NEXT', '2020-01-03', [('ART', 'LOT', '4')])
-        receiving.confirm_receipt(db, actor, entry, 1)
+        confirm_reviewed_receipt(db, actor, entry, 1)
         line = db.scalar(select(ReceiptLine.id).where(ReceiptLine.receipt_id == entry))
         placed = receiving.review_putaway(db, actor, secrets.token_hex(16), line, 'Chão', '2')
         receiving.confirm_putaway(db, actor, placed)
@@ -191,7 +192,7 @@ def test_existing_pr9_encrypted_archive_uses_original_authenticated_inventory(pg
         conn.execute(text("INSERT INTO stock(artigo,lote,carga,local,quantidade) VALUES ('ART','LOT','SYNTHETIC-LEGACY','A101',3)"))
     native = {}
     with source.connect() as conn:
-        for name in sorted(set(Base.metadata.tables)-transfer.CONTAINER_TABLES-((transfer.PACKING_TABLES | transfer.COSMO_TABLES) | transfer.SHARED_TABLES)-transfer.CONTEXT_TABLES-transfer.PHYSICAL_TABLES-transfer.NUMBER_TABLES-transfer.VALMET_TABLES-transfer.PLANNING_TABLES-transfer.SHIPPING_TABLES-(transfer.CONTROL_TABLES|transfer.ROLL_TABLES|transfer.IMPORT_TABLES|transfer.NKT_TABLES|transfer.NKT_RECEIVING_TABLES|transfer.NKT_LOADING_TABLES|(transfer.NKT_INVENTORY_TABLES | (transfer.ALCOBRE_TABLES | (transfer.ALCOBRE_DISPATCH_TABLES | transfer.ALCOBRE_INVENTORY_TABLES))))):
+        for name in sorted(set(Base.metadata.tables)-transfer.RECEIPT_CORRECTION_TABLES-transfer.CONTAINER_TABLES-((transfer.PACKING_TABLES | transfer.COSMO_TABLES) | transfer.SHARED_TABLES)-transfer.CONTEXT_TABLES-transfer.PHYSICAL_TABLES-transfer.NUMBER_TABLES-transfer.VALMET_TABLES-transfer.PLANNING_TABLES-transfer.SHIPPING_TABLES-(transfer.CONTROL_TABLES|transfer.ROLL_TABLES|transfer.IMPORT_TABLES|transfer.NKT_TABLES|transfer.NKT_RECEIVING_TABLES|transfer.NKT_LOADING_TABLES|(transfer.NKT_INVENTORY_TABLES | (transfer.ALCOBRE_TABLES | (transfer.ALCOBRE_DISPATCH_TABLES | transfer.ALCOBRE_INVENTORY_TABLES))))):
             table = Table(name, MetaData(), autoload_with=conn)
             native[name] = [dict(row) for row in conn.execute(select(table).order_by(*table.primary_key.columns)).mappings()]
     original_inventory = transfer.inventory(native)

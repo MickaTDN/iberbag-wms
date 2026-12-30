@@ -1,3 +1,4 @@
+from datetime import date
 """Fictitious guide units; pairs never become two stock units or mix with normal."""
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -29,10 +30,10 @@ def place(engine, actor, line, qty, stacked=False, local='Chão'):
         return ident
 
 
-def prep(engine, actor, qty=1, stacked=False, *, legacy=False):
+def prep(engine, actor, qty=1, stacked=False, *, legacy=False, loading_date=None):
     with Session(engine) as db:
         if legacy:return d.save_order(db,actor,secrets.token_hex(16),'TESTE', [('ART','LOT',str(qty),stacked)])
-        return c.save_preparation(db,actor,secrets.token_hex(16),'TESTE','Cliente fictício','normal',[('LOT',str(qty),'',stacked)])
+        return c.save_preparation(db,actor,secrets.token_hex(16),'TESTE','Cliente fictício','normal',[('LOT',str(qty),'',stacked)],loading_date=loading_date)
 
 
 def text_pdf(content):
@@ -286,7 +287,7 @@ def test_stacked_upgrade18_encrypted_backup_restore_and_historical_documents(pg_
     with engine.connect() as conn:before=transfer.inventory(transfer.read_data(conn))
     folder=tmp_path/'before19';backup.backup(engine,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)
     assert backup.restore(restored,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0027'
+    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0028'
     with engine.connect() as conn:
         assert transfer.inventory(transfer.read_data(conn))==before
         assert conn.scalar(text('SELECT quantidade FROM stock'))==7 and conn.scalar(text('SELECT stacked FROM stock')) is False
@@ -414,8 +415,8 @@ def test_clevo_partial_dispatch_and_oldest_pending_receipt(warehouse):
     _, line = receive(engine, actor, 5)
     place(engine, actor, line, 3)
     place(engine, actor, line, 2, True)
-    older = prep(engine, actor, 5)
-    newer = prep(engine, actor, 2)
+    older = prep(engine, actor, 5, loading_date=date(2027,4,9))
+    newer = prep(engine, actor, 2, loading_date=date(2027,4,10))
     with Session(engine) as db:
         for ident in (older, newer):
             d.review_preparation(db, actor, ident, 1)
@@ -485,7 +486,8 @@ def test_explicit_stacked_reception_settles_only_oldest_pairs(warehouse):
     actor = users['admin'][0]
     _, first = receive(engine, actor, 1)
     place(engine, actor, first, 1)
-    orders = [prep(engine, actor, 2, kind) for kind in (False, True, True)]
+    orders = [prep(engine, actor, 2, kind, loading_date=date(2027,4,day))
+              for day,kind in enumerate((False, True, True),9)]
     with Session(engine) as db:
         for ident in orders:
             d.review_preparation(db, actor, ident, 1)

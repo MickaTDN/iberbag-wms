@@ -11,6 +11,7 @@ IMMUTABLE = {'iberbag_container_receipts', 'iberbag_container_pallets', 'iberbag
              'valmet_plan_revisions','valmet_reservations','valmet_handling',
              'valmet_shipments','valmet_shipment_lines','valmet_occurrences','valmet_relocations','valmet_documents',
              'valmet_rolls','valmet_roll_events','valmet_counts','valmet_control_moves','valmet_inventory_decisions','valmet_control_documents'}
+IMMUTABLE |= {'receipt_corrections', 'receipt_correction_documents'}
 READ_ONLY = {'cosmo_packing_states','cosmo_packing_lines','cosmo_packing_picks','cosmo_packing_ledger','cosmo_packing_moves','physical_staging_areas','physical_staging_positions','physical_staging_events','cosmo_states','physical_location_state','alcobre_owners','nkt_owners','valmet_owners','valmet_positions','valmet_rolls','valmet_roll_states'}
 
 
@@ -91,6 +92,8 @@ def grant_runtime(connection, role, apply=False):
                    f'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {q(schema)} TO {q(role)}']
     if connection.scalar(text("SELECT to_regprocedure('ddn_packing_snapshot(integer,integer)')")):
         statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.ddn_packing_snapshot(integer,integer) TO {q(role)}')
+    if connection.scalar(text("SELECT to_regprocedure('ddn_receipt_pending_delta(integer,integer)')")):
+        statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.ddn_receipt_pending_delta(integer,integer) TO {q(role)}')
     if apply:
         for statement in statements: connection.execute(text(statement))
         validate_runtime(connection, role)

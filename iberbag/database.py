@@ -255,7 +255,7 @@ class ReceiptLine(Scoped, Base):
     lote: Mapped[str] = mapped_column(String(120), nullable=False)
     quantidade: Mapped[int] = mapped_column(Integer, nullable=False)
     __table_args__ = (
-        UniqueConstraint('receipt_id', 'artigo', 'lote', name='receipt_line_group_unique'),
+        UniqueConstraint('receipt_id', 'artigo', 'lote', 'received_stacked', name='receipt_line_group_type_unique'),
         CheckConstraint('quantidade > 0', name='receipt_line_positive'),
     )
 
@@ -553,6 +553,44 @@ class AllocationCollection(Scoped, Base):
 class ReceiptDocument(Scoped, Base):
     __tablename__ = 'receipt_documents'
     receipt_id: Mapped[int] = mapped_column(ForeignKey('receipts.id'), primary_key=True)
+    pdf: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class ReceiptCorrection(Scoped, Base):
+    __tablename__ = 'receipt_corrections'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    receipt_id: Mapped[int] = mapped_column(ForeignKey('receipts.id'), nullable=False, index=True)
+    line_id: Mapped[int] = mapped_column(ForeignKey('receipt_lines.id'), nullable=False)
+    target_line_id: Mapped[int | None] = mapped_column(ForeignKey('receipt_lines.id'), server_default=text('NULL'))
+    target_created: Mapped[bool] = mapped_column(Boolean, server_default=text('false'), nullable=False)
+    stock_id: Mapped[int | None] = mapped_column(ForeignKey('stock.id'))
+    revision: Mapped[int | None]
+    putaway_cutoff: Mapped[int] = mapped_column(Integer, nullable=False)
+    request_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    quantity: Mapped[int]
+    article: Mapped[str | None] = mapped_column(String(120))
+    lot: Mapped[str | None] = mapped_column(String(120))
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    details: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    __table_args__ = (
+        UniqueConstraint('context_id', 'request_key'),
+        UniqueConstraint('context_id', 'receipt_id', 'revision'),
+        CheckConstraint("quantity > 0 AND kind IN ('identity','increase','decrease','occurrence')"
+                        " AND ((kind='occurrence' AND revision IS NULL) OR (kind<>'occurrence' AND revision IS NOT NULL AND revision > 0))",
+                        name='receipt_correction_valid'),
+    )
+
+
+class ReceiptCorrectionDocument(Scoped, Base):
+    __tablename__ = 'receipt_correction_documents'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    correction_id: Mapped[int] = mapped_column(ForeignKey('receipt_corrections.id'), nullable=False, unique=True)
     pdf: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
 

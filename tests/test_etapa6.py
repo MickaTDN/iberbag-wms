@@ -19,7 +19,7 @@ from iberbag.database import (Audit, Stock, Carga, User, DispatchOrder, Dispatch
 from test_receiving import draft as draft_putaway, receive as receive_pending, warehouse
 from test_security_regressions import restricted_web
 from test_transfer import pg_databases, docker_client
-from test_dispatching import add_stock, order as legacy_order, review as legacy_review
+from test_dispatching import add_stock, order as legacy_order, review as legacy_review, second_office_actor
 
 
 def prepare(engine,actor,rows=None):
@@ -96,7 +96,7 @@ def test_lot_unique_new_entries_and_imports(warehouse):
 
 
 def test_concurrent_preparations_only_one_debits(warehouse):
-    engine,accounts=warehouse; a,b=accounts['admin'][0],accounts['operador'][0]
+    engine,accounts=warehouse; a,b=accounts['admin'][0],second_office_actor(engine)
     add_stock(engine,'ONE'); first=prepare(engine,a);second=prepare(engine,b)
     barrier=Barrier(2)
     def run(actor,ident):
@@ -111,7 +111,7 @@ def test_concurrent_preparations_only_one_debits(warehouse):
 
 def test_cancel_legacy_releases_reservations_without_debit(warehouse):
     engine,accounts=warehouse; admin=accounts['admin'][0];operator=accounts['operador'][0]
-    stock=add_stock(engine,'ONE'); old=legacy_order(engine,operator);legacy_review(engine,operator,old)
+    stock=add_stock(engine,'ONE'); old=legacy_order(engine,admin);legacy_review(engine,admin,old)
     with Session(engine) as db:
         with pytest.raises(receiving.ReceivingError):prep.cancel_order(db,operator,old,'Cancelamento',True)
         with pytest.raises(receiving.ReceivingError):prep.cancel_order(db,admin,old,'Cancelamento',False)
@@ -782,7 +782,7 @@ def test_unknown_identity_does_not_mean_old_groups_are_zero(warehouse):
 def test_admin_can_consult_pending_preparation_without_impersonating_owner(warehouse):
     engine,accounts=warehouse
     from iberbag.app import app,database
-    add_stock(engine,'ONE');ident=prepare(engine,accounts['operador'][0])
+    add_stock(engine,'ONE');ident=prepare(engine,second_office_actor(engine))
     def session():
         with Session(engine,expire_on_commit=False) as db:yield db
     app.dependency_overrides[database]=session

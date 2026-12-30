@@ -100,7 +100,7 @@ def render_preparation(order,info,lines,picks):
                     groups=groups, shortages=shortages)
 
 
-def render_receipt(receipt,rows):
+def render_receipt(receipt,rows,*,revision=()):
     sections=[]
     for dest in dict.fromkeys(row['destination'] for row in rows):
         group=[row for row in rows if row['destination']==dest]
@@ -115,4 +115,5 @@ def render_receipt(receipt,rows):
         [getattr(receipt,'ddn_label','DDN WMS'),f'Carga: {receipt.code} · Data de entrada: {receipt.received_on:%d/%m/%Y}',
          f'Recebeu: {receipt.receiver} · Confirmada: {receipt.confirmed_at} UTC',
          'Separar mercadoria de clientes. A recolha física não desconta novamente o stock.',
+         *revision,
          f'Total da carga: {sum(r["quantidade"] for r in rows)} paletes'],sections,closing=closing)

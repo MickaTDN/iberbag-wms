@@ -38,7 +38,7 @@ def payload(reference, rows):
     return reference, values, digest
 
 
-@operation
+@operation(administrative=True)
 def save_order(db, actor, key, reference, rows, order_id=None, version=None):
     key = request_key(key)
     reference, values, digest = payload(reference, rows)
@@ -108,7 +108,7 @@ def other_active(db, line, order_id):
         DispatchLine.stacked == getattr(line, "stacked", False)).limit(1))
 
 
-@operation
+@operation(administrative=True)
 def review_order(db, actor, order_id, version):
     order = db.get(DispatchOrder, order_id); owned(order, actor)
     if order.version != version:
@@ -170,7 +170,7 @@ def block(db, actor, order, reason):
     return order.id
 
 
-@operation
+@operation(administrative=True)
 def confirm_order(db, actor, order_id):
     order = db.scalar(select(DispatchOrder).where(DispatchOrder.id == order_id).with_for_update()); owned(order, actor)
     if order.status == 'confirmed': return order.id
@@ -199,7 +199,7 @@ def confirm_order(db, actor, order_id):
     return order.id
 
 
-@operation
+@operation(administrative=True)
 def save_preparation(db, actor, key, reference, lot_rows, order_id=None, version=None):
     from .lots import resolve
     from .stacked import validate
@@ -219,7 +219,7 @@ def save_preparation(db, actor, key, reference, lot_rows, order_id=None, version
     return ident
 
 
-@operation
+@operation(administrative=True)
 def review_preparation(db, actor, order_id, version, *, typed_selection=False):
     from sqlalchemy import delete
     from .lots import resolve
@@ -248,7 +248,7 @@ def review_preparation(db, actor, order_id, version, *, typed_selection=False):
     return order.id
 
 
-@operation
+@operation(administrative=True)
 def confirm_preparation(db, actor, order_id):
     from .lots import resolve
     from .database import DispatchDocument
@@ -325,7 +325,7 @@ def cancel_order(db, actor, order_id, reason, returned=False):
     return order.id
 
 
-@operation
+@operation(administrative=True)
 def archive_legacy_document(db,actor,order_id):
     from .database import DispatchDocument
     from .preparation_pdf import render_pdf

@@ -167,3 +167,37 @@ Regra Iberbag/Ovar atual: consultar [Paletes sobrepostas](IBERBAG_PALETES_SOBREP
 O tipo integra a identidade do saldo; a seleção FIFO não mistura tipos e os
 formulários atuais bloqueiam stock insuficiente do tipo escolhido. Os pendentes e
 os documentos históricos permanecem preservados.
+
+## Revisões de entradas confirmadas Iberbag/Ovar
+
+O escritório abre a entrada confirmada e escolhe **Corrigir entrada confirmada**.
+Só um Administrador pode registar, editar ou confirmar entradas e saídas
+administrativas. A arrumação, a transferência e as operações físicas autorizadas
+continuam disponíveis ao operador.
+
+Selecionar o grupo e a quantidade comprovada. Para stock já arrumado, selecionar
+a posição e o grupo observados. Rever e confirmar com motivo e prova. A correção
+de artigo ou lote conserva o total recebido, o tipo e a posição. Um aumento de
+quantidade cria saldo por arrumar. Uma redução numa estante só a liberta quando
+a declaração de conferência física comprova a ausência da palete. Os grupos
+normais e sobrepostos do mesmo artigo/lote são distintos.
+
+Se houver atribuições ou preparações já descontadas sem saldo comprovado para a
+correção, o escritório recebe uma ocorrência. Reservas e transferências pendentes
+devem ser resolvidas antes de corrigir. A receção pode atribuir unidades novas ou
+corrigidas por arrumar a pendentes compatíveis. O escritório decide em empates,
+conflitos entre pedidos por artigo e por lote, ou ordens concorrentes com data
+por confirmar. Uma correção já arrumada que encontre pendentes fica bloqueada
+para reconciliação física. Os descontos e atribuições anteriores são preservados.
+
+Imprimir apenas a revisão atual. Os PDFs e movimentos anteriores ficam no
+histórico. As tarefas antigas são invalidadas. Se uma posição continuar atribuída
+a uma tarefa antiga, só o cancelamento administrativo existente, com prova de
+posição vazia, pode libertá-la. Quando a folha ou a posição muda, voltar a rever
+antes de confirmar. Os ajustes positivos por inventário continuam bloqueados
+até terminar a arrumação da carga.
+
+A atualização para `ddn_0028` segue o procedimento existente de backup cifrado,
+restauro reconciliado e atualização autorizada. Reaplicar os privilégios runtime
+pelo utilitário de manutenção para incluir a consulta e inserção restritas aos
+livros novos. As revisões e os PDFs são conciliados pelo restauro existente.

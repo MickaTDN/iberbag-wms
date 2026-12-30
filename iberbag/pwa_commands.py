@@ -49,9 +49,11 @@ def execute(db,actor,action):
     if kind.startswith('ib.'):require_context(db,operational=True)
     if kind=='ib.putaway':
         line,receipt=r.confirmed_line(db,ident)
-        if receipt.version!=version:raise r.ReceivingError('Entrada alterada. Rever.')
+        from .receipt_corrections import version as receipt_revision
+        revision = receipt_revision(db,receipt.id)
+        if receipt.version+revision!=version:raise r.ReceivingError('Entrada alterada. Rever.')
         if type(p.get('stacked',False)) is not bool:raise r.ReceivingError('Tipo inválido.',400)
-        result=r.review_putaway.__wrapped__(db,actor,key,ident,p.get('local'),p.get('quantity'),p.get('stacked',False))
+        result=r.review_putaway.__wrapped__(db,actor,key,ident,p.get('local'),p.get('quantity'),p.get('stacked',False),revision=revision)
         r.confirm_putaway.__wrapped__(db,actor,result)
     elif kind.startswith('ib.'):
         pick=db.get(m.DispatchPick,ident)

@@ -34,7 +34,7 @@ def test_container_rejects_ambiguous_mixed_composition(bad_mixed):
 
 def test_container_preview_context_and_no_stock_writes(restricted_web):
     app, owner, _, _, _, tokens = restricted_web
-    token, csrf = tokens['operador']
+    token, csrf = tokens['admin']
     data = {'csrf': csrf, 'reference': 'FICTÍCIO', 'single_measure': SINGLE, 'mixed': MIXED}
     for owner_context, status in ((1, 200), (2, 403), (3, 403)):
         with TestClient(app) as client:
@@ -58,7 +58,7 @@ def test_container_registration_is_once_and_preserves_backup(restricted_web, pg_
     from test_transfer import docker_client
 
     app, owner, engine, _, _, tokens = restricted_web
-    token, csrf = tokens['operador']
+    token, csrf = tokens['admin']
     report = container_receiving.preview('FICTÍCIO', SINGLE, MIXED)
     input_data = dict(csrf=csrf, context_id='1', reference='FICTÍCIO', single_measure=SINGLE, mixed=MIXED,
                       digest=container_receiving.fingerprint(report), request_key='a'*32)

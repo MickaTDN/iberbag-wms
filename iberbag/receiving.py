@@ -20,9 +20,15 @@ class ReceivingError(ValueError):
         self.status = status
 
 
-def operation(fn=None, *, operational=True):
+def office_only(db):
+    from .contexts import require_context
+    scope, owner, warehouse = require_context(db)
+    return (scope.id, owner.id, warehouse.id) == (1, 1, 1)
+
+
+def operation(fn=None, *, operational=True, administrative=False):
     if fn is None:
-        return lambda command: operation(command, operational=operational)
+        return lambda command: operation(command, operational=operational, administrative=administrative)
     @wraps(fn)
     def wrapped(db, actor_id, *args, **kwargs):
         try:
@@ -43,6 +49,8 @@ def operation(fn=None, *, operational=True):
                 require_context(db, operational=operational)
             except ValueError as error:
                 raise ReceivingError(str(error)) from error
+            if administrative and actor.role != 'admin' and office_only(db):
+                raise ReceivingError('Apenas Administrador pode executar esta operação em Iberbag/Ovar.', 403)
             result = fn(db, actor, *args, **kwargs)
             db.commit()
             return result
@@ -81,7 +89,7 @@ def request_key(value):
     return value
 
 
-def receipt_payload(code, received_on, rows):
+def receipt_payload(code, received_on, rows, *, typed_groups=False):
     try:
         received = datetime.combine(date.fromisoformat(received_on), datetime.min.time())
     except (ValueError, TypeError):
@@ -92,8 +100,8 @@ def receipt_payload(code, received_on, rows):
     from .stacked import flag
     lines = [(required(row[0], 'Artigo'), required(row[1], 'Lote'), quantity(row[2]),
               flag(row[3]) if len(row) == 4 else False) for row in rows]
-    if len({(a, l) for a, l, q, stacked in lines}) != len(lines):
-        raise ReceivingError('Agrupa cada artigo/lote numa única linha.', 400)
+    if len({(a, l, stacked if typed_groups else False) for a, l, q, stacked in lines}) != len(lines):
+        raise ReceivingError('Agrupa cada artigo/lote do mesmo tipo numa única linha.', 400)
     digest = hashlib.sha256(json.dumps([code, received.isoformat(), [row if row[3] else row[:3] for row in lines]], ensure_ascii=False).encode()).hexdigest()
     return code, received, lines, digest
 
@@ -105,10 +113,11 @@ def owned(record, actor):
         raise ReceivingError('Só o autor pode editar ou confirmar este rascunho.', 403)
 
 
-@operation
+@operation(administrative=True)
 def save_receipt(db, actor, key, code, received_on, rows, receipt_id=None, version=None):
+    from .receipt_corrections import available
     key = request_key(key)
-    code, received, lines, digest = receipt_payload(code, received_on, rows)
+    code, received, lines, digest = receipt_payload(code, received_on, rows, typed_groups=available(db))
     from .lots import assert_lot
     seen = {}
     from .stacked import validate
@@ -145,7 +154,7 @@ def save_receipt(db, actor, key, code, received_on, rows, receipt_id=None, versi
     return record.id
 
 
-@operation
+@operation(administrative=True)
 def confirm_receipt(db, actor, receipt_id, version, choices=None):
     record = db.scalar(select(Receipt).where(Receipt.id == receipt_id).with_for_update())
     if choices:
@@ -199,15 +208,22 @@ def received_pairs(db, receipt_id):
 
 
 def require_putaway_type(db, line, stacked):
-    if not stacked and line.id in received_pairs(db, line.receipt_id):
+    pairs = received_pairs(db,line.receipt_id)
+    if not stacked and line.id in pairs:
         raise ReceivingError('A entrada identifica conjuntos sobrepostos. Manter o tipo e usar Chão.')
+    if stacked and line.id not in pairs and pairs and db.scalar(select(ReceiptLine.id).where(
+        ReceiptLine.receipt_id == line.receipt_id, ReceiptLine.artigo == line.artigo, ReceiptLine.lote == line.lote,
+        ReceiptLine.id.in_(pairs)
+    )):
+        raise ReceivingError('A entrada tem grupos normal e sobreposto distintos para este artigo/lote.')
 
 
 def remaining(db, line):
     placed = db.scalar(select(func.coalesce(func.sum(Putaway.quantidade), 0)).where(
         Putaway.line_id == line.id, Putaway.status == 'confirmed'))
     from .commercial import allocated
-    return line.quantidade - placed - allocated(db,line.id)
+    from .receipt_corrections import pending_delta
+    return line.quantidade + pending_delta(db,line.id) - placed - allocated(db,line.id)
 
 
 def canonical_location(db, value):
@@ -251,7 +267,7 @@ def confirmed_line(db, line_id):
 
 
 @operation
-def review_putaway(db, actor, key, line_id, local, quantidade, stacked=False):
+def review_putaway(db, actor, key, line_id, local, quantidade, stacked=False, *, revision=0):
     from .stacked import validate
     stacked = validate(db, stacked, local)
     key, qty = request_key(key), quantity(quantidade)
@@ -262,8 +278,11 @@ def review_putaway(db, actor, key, line_id, local, quantidade, stacked=False):
         canonical = canonical_location(db, local)
         if (previous.line_id, previous.local, previous.quantidade, previous.stacked) != (line_id, canonical, qty, stacked):
             raise ReceivingError('Pedido já utilizado com outros dados.')
+        if previous.status == 'draft':
+            check_putaway_revision(db, line_id, revision, previous)
         return previous.id
     line, receipt = confirmed_line(db, line_id)
+    check_putaway_revision(db, line_id, revision)
     require_putaway_type(db, line, stacked)
     from .physical_locations import pending_line_quantity
     if qty > remaining(db, line)-pending_line_quantity(db,line.id):
@@ -284,6 +303,7 @@ def confirm_putaway(db, actor, putaway_id):
     if record.status == 'confirmed':
         return record.id
     if record.status=='cancelled':raise ReceivingError('Atribuição cancelada. Não foi arrumado stock.')
+    check_putaway_revision(db, record.line_id, operation=record)
     line, receipt = confirmed_line(db, record.line_id)
     require_putaway_type(db, line, record.stacked)
     from .physical_locations import pending_line_quantity,putaway_commit
@@ -318,7 +338,7 @@ def confirm_putaway(db, actor, putaway_id):
 
 
 @operation
-def review_putaway_batch(db, actor, key, line_id, locations):
+def review_putaway_batch(db, actor, key, line_id, locations, *, revision=0):
     key = request_key(key)
     if not 1 <= len(locations) <= 50:
         raise ReceivingError('Indicar de 1 a 50 localizações nesta revisão.', 400)
@@ -336,7 +356,7 @@ def review_putaway_batch(db, actor, key, line_id, locations):
         from .physical_locations import pending_line_quantity
         if len(canonical) > remaining(db, line) - pending_line_quantity(db, line_id):
             raise ReceivingError('A seleção excede as paletes por arrumar.')
-    return [review_putaway.__wrapped__(db, actor, line_key, line_id, local, 1)
+    return [review_putaway.__wrapped__(db, actor, line_key, line_id, local, 1, revision=revision)
             for line_key, local in zip(keys, canonical)]
 
 
@@ -345,3 +365,14 @@ def confirm_putaway_batch(db, actor, identifiers):
     if not 1 <= len(identifiers) <= 50 or len(set(identifiers)) != len(identifiers):
         raise ReceivingError('Seleção de arrumações inválida.', 400)
     return [confirm_putaway.__wrapped__(db, actor, ident) for ident in identifiers]
+
+
+def check_putaway_revision(db, line_id, revision=None, operation=None):
+    from .receipt_corrections import available, latest
+    if not available(db):
+        return
+    line = db.get(ReceiptLine, line_id)
+    event = latest(db, line.receipt_id) if line else None
+    if (revision is not None and revision != (event.revision if event else 0)
+            or event and operation and operation.id <= event.putaway_cutoff):
+        raise ReceivingError('A entrada foi corrigida. Consultar a revisão atual e reconciliar a tarefa anterior.')

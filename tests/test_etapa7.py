@@ -6,6 +6,7 @@ import json
 import re
 import secrets
 from io import BytesIO
+from datetime import date
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import pytest
@@ -27,9 +28,9 @@ from test_transfer import pg_databases,docker_client
 from test_etapa6 import inventory,count,submit,approve
 
 
-def preparation(engine,actor,qty=10,customer='CLIENTE FICTÍCIO',rows=None,review=True,channel='normal'):
+def preparation(engine,actor,qty=10,customer='CLIENTE FICTÍCIO',rows=None,review=True,channel='normal',loading_date=None):
     with Session(engine) as db:
-        ident=biz.save_preparation(db,actor,secrets.token_hex(16),'ENCOMENDA FICTÍCIA',customer,channel,rows or [('L',str(qty),'')])
+        ident=biz.save_preparation(db,actor,secrets.token_hex(16),'ENCOMENDA FICTÍCIA',customer,channel,rows or [('L',str(qty),'')],loading_date=loading_date)
         if review:dispatch.review_preparation(db,actor,ident,1)
         return ident
 
@@ -46,8 +47,8 @@ def incoming(engine,actor,qty,code=None,do_confirm=True):
         return ident,line
 
 
-def shortage(engine,actor,qty=4,customer='CLIENTE FICTÍCIO'):
-    ident=preparation(engine,actor,qty,customer);confirm(engine,actor,ident)
+def shortage(engine,actor,qty=4,customer='CLIENTE FICTÍCIO',loading_date=None):
+    ident=preparation(engine,actor,qty,customer,loading_date=loading_date);confirm(engine,actor,ident)
     with Session(engine) as db:return ident,db.scalar(select(CustomerPending).join(DispatchLine).where(DispatchLine.order_id==ident)).id
 
 
@@ -98,9 +99,10 @@ def test_shortage_cannot_bypass_traceability(warehouse,case):
     with Session(engine) as db:assert db.scalar(select(func.count()).select_from(CustomerPending))==0
 
 
-def test_pending_oldest_first_partial_full_and_normal_excess(restricted_web):
+def test_pending_loading_date_priority_partial_full_and_normal_excess(restricted_web):
     _,owner,engine,_,accounts,_=restricted_web;actor=accounts['admin'][0];add_stock(owner,'KNOWN',qty=0)
-    o1,p1=shortage(engine,actor,4,'CLIENTE PRIMEIRO');o2,p2=shortage(engine,actor,3,'CLIENTE SEGUNDO')
+    o2,p2=shortage(engine,actor,3,'CLIENTE SEGUNDO',date(2027,4,10))
+    o1,p1=shortage(engine,actor,4,'CLIENTE PRIMEIRO',date(2027,4,9))
     first,line1=incoming(engine,actor,2)
     with Session(engine) as db:
         assert biz.satisfied(db,p1)==2 and biz.satisfied(db,p2)==0 and receipt.remaining(db,db.get(ReceiptLine,line1))==0
@@ -541,7 +543,7 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
     backup.backup(engine, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
     restored = pg_databases(restricted=True)
     assert backup.restore(restored, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
-    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0027'
+    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0028'
     with Session(engine) as db:
         assert db.get(DispatchOrder, ident).reference == 'RASCUNHO CLEVO'
         commercial = db.get(CommercialPreparation, ident)
@@ -557,10 +559,9 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
 def test_clevo_runtime_receipt_confirms_two_pending_and_one_for_putaway(restricted_web):
     app, owner, runtime, _, accounts, tokens = restricted_web
     admin = accounts['admin'][0]
-    operator = accounts['operador'][0]
     add_stock(owner, 'KNOWN', qty=0)
     order, pending = shortage(runtime, admin, 2)
-    ident, line = incoming(runtime, operator, 3, do_confirm=False)
+    ident, line = incoming(runtime, admin, 3, do_confirm=False)
     with Session(runtime) as db:
         assert not db.scalar(text("SELECT has_table_privilege(current_user, 'customer_pending', 'UPDATE')"))
         assert not db.scalar(text("SELECT has_table_privilege(current_user, 'pending_allocations', 'DELETE')"))
@@ -570,9 +571,9 @@ def test_clevo_runtime_receipt_confirms_two_pending_and_one_for_putaway(restrict
                 for row in preview] == [(pending, 2), (None, 1)]
         assert db.get(ReceiptDocument, ident) is None
     with TestClient(app) as client:
-        client.cookies.set('wms_session', tokens['operador'][0])
+        client.cookies.set('wms_session', tokens['admin'][0])
         confirmed = client.post(f'/receipts/{ident}/confirm', data={
-            'csrf': tokens['operador'][1], 'context_id': '1', 'version': '1',
+            'csrf': tokens['admin'][1], 'context_id': '1', 'version': '1',
         }, follow_redirects=False)
         assert confirmed.status_code == 303
         archive = client.get(f'/receipts/{ident}/document.pdf')
@@ -585,7 +586,7 @@ def test_clevo_runtime_receipt_confirms_two_pending_and_one_for_putaway(restrict
         assert biz.satisfied(db, pending) == 2
         assert receipt.remaining(db, db.get(ReceiptLine, line)) == 1
         assert db.get(DispatchDocument, order).pdf == archived
-        receipt.confirm_receipt(db, operator, ident, 1)
+        receipt.confirm_receipt(db, admin, ident, 1)
         assert db.get(ReceiptDocument, ident).pdf == archive.content
         assert len(biz.allocations(db, ident)) == 1
 
@@ -656,14 +657,14 @@ def test_article_only_pending_matches_receipt_without_existing_stock(restricted_
             orders.append(ident)
         assert db.scalar(select(Stock.quantidade).where(Stock.lote == 'KNOWN')) == original_stock
         assert db.scalar(select(func.count()).select_from(DispatchPick)) == 0
-        receipt_id = receipt.save_receipt(db, operator, secrets.token_hex(16), 'ARTICLE-RECEIPT',
+        receipt_id = receipt.save_receipt(db, admin, secrets.token_hex(16), 'ARTICLE-RECEIPT',
                                         '2020-06-05', [(article, 'FRESH', '3')])
         line = db.scalar(select(ReceiptLine).where(ReceiptLine.receipt_id == receipt_id))
         if matches == 2:
             preview = biz.incoming_plan(db, receipt_id)
             assert [order['id'] for order in preview[0]['choices']] == orders
-            with pytest.raises(receipt.ReceivingError, match='Selecionar'):
-                receipt.confirm_receipt(db, operator, receipt_id, 1)
+            with pytest.raises(receipt.ReceivingError, match='selecionar'):
+                receipt.confirm_receipt(db, admin, receipt_id, 1)
             with pytest.raises(receipt.ReceivingError, match='Administrador'):
                 receipt.confirm_receipt(db, operator, receipt_id, 1, {line.id: orders[0]})
             assert db.get(Receipt, receipt_id).status == 'draft'
@@ -671,16 +672,18 @@ def test_article_only_pending_matches_receipt_without_existing_stock(restricted_
             receipt.confirm_receipt(db, admin, receipt_id, 1, {line.id: orders[-1]})
             receipt.confirm_receipt(db, admin, receipt_id, 1, {line.id: orders[-1]})
         else:
-            receipt.confirm_receipt(db, operator, receipt_id, 1)
-            receipt.confirm_receipt(db, operator, receipt_id, 1)
+            receipt.confirm_receipt(db, admin, receipt_id, 1)
+            receipt.confirm_receipt(db, admin, receipt_id, 1)
         result = biz.allocations(db, receipt_id)
         if matches:
             allocation, _, demand, order, _, received, _ = result[0]
-            assert len(result) == 1
+            assert len(result) == matches
             assert (allocation.quantidade, demand.lote, order.id, received.lote) == (2, '', orders[-1], 'FRESH')
         else:
             assert result == []
-        assert receipt.remaining(db, line) == (1 if matches else 3)
+        if matches == 2:
+            assert result[1][0].quantidade == 1 and result[1][3].id == orders[0]
+        assert receipt.remaining(db, line) == (3,1,0)[matches]
         assert db.get(ReceiptDocument, receipt_id) is not None
         assert db.scalar(select(Stock.quantidade).where(Stock.lote == 'KNOWN')) == original_stock
 

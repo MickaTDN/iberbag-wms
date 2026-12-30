@@ -210,26 +210,39 @@ ocorrência só identifica a linha, ficam bloqueados o saldo dessa linha e o
 grupo correspondente da mesma carga. As reservas e atribuições anteriores
 mantêm-se. FIFO, recolhas, transferências e conclusão física revalidam o bloqueio.
 
-No detalhe da entrada, o Administrador pode resolver uma ocorrência com um
-inventário posterior aprovado que comprove os saldos nas posições afetadas.
-Registar também a identificação física e os documentos conferidos. A resolução
-é acrescentada ao histórico e não ajusta stock. Se houver divergência, concluir
-a conferência e os ajustes autorizados primeiro. Um aumento de inventário ou
-uma transferência pode misturar origens numa posição. Enquanto essa origem
-não puder ser comprovada, uma correção da guia sobre o grupo gera ocorrência.
-Continua em vigor o bloqueio de aumentos por inventário em cargas por arrumar.
+Com `ddn_0030`, o Administrador só resolve uma ocorrência de stock disponível
+com uma linha de contagem posterior aprovada que identifique o artigo, lote,
+carga, tipo e quantidade efetiva na posição afetada. Juntar a identificação
+verificada e a referência da prova documental. Se houve movimentos após a
+contagem, aprovar uma nova conferência. Quando o próprio inventário alterou
+o stock, fazer uma nova contagem do saldo já reconciliado. A prova fica
+ligada à ocorrência e à linha de contagem no backup.
 
-Em **Arrumações**, abrir a tarefa antiga que ainda detém a atribuição da
-estante partilhada. Confirmar a presença, a etiqueta e a identidade originais
-da palete e juntar prova. A reconciliação confirma a tarefa existente se
-a revisão atual ainda tiver saldo para essa identidade. Se a posição, a
-identidade ou o saldo divergirem, manter o bloqueio para conferência. Usar o
-cancelamento físico exclusivamente quando a posição estiver de facto vazia.
+Ocorrências que afetam material atribuído, descontado ou sem stock físico
+identificável mantêm o bloqueio até existir prova própria do circuito comercial.
+As resoluções antigas ficam no histórico. O bloqueio é reaplicado até existir
+prova conforme a regra atual. O bloqueio de aumentos por inventário em cargas
+por arrumar continua em vigor.
+
+Uma transferência mantém a origem comprovável quando a arrumação de uma
+palete tem ligações confirmadas por toda a cadeia, cada grupo é unitário e
+não há movimentos concorrentes, junções, divisões, ajustes ou outras
+origens. Os grupos de origem ambígua continuam a gerar ocorrência.
+
+Em **Arrumações**, abrir a tarefa antiga que ainda detém a atribuição
+da estante partilhada. Para a identidade original, confirmar a presença e a
+etiqueta. Se a palete única da tarefa foi corrigida enquanto aguardava
+confirmação, indicar o artigo e o lote observados e juntar prova. A nova
+tarefa recebe a atribuição no lugar e arquiva o PDF de arrumação. A tarefa
+original fica no histórico. Se a revisão, a identidade ou o saldo forem
+ambíguos, conservar o bloqueio para conferência. Usar o cancelamento físico
+exclusivamente quando a posição estiver de facto vazia.
 
 O escritório pode editar ou confirmar rascunhos históricos de operadores com
 motivo explícito e registo da intervenção. A autoria original fica no
 rascunho. A confirmação identifica o responsável efetivo.
 
 Na pré-visualização de pendentes, aplicar cada escolha antes de escolher na
-linha seguinte. O documento revisto distingue a quantidade original da guia
+linha seguinte. A confirmação de um novo rascunho Iberbag exige o digest da
+pré-visualização e recusa um plano desatualizado. O documento revisto distingue a quantidade original da guia
 da classificação comprovada e assinala os conjuntos de duas paletes físicas.

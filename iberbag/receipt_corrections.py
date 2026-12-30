@@ -8,8 +8,8 @@ from sqlalchemy import case, func, inspect, or_, select, text, true
 from . import commercial, lots, physical_locations
 from .database import (
     Audit, DispatchLine, DispatchOrder, DispatchPick, InventoryCount, InventoryScope, Location, LotResolution,
-    PhysicalInventory, Putaway, Receipt,
-    ReceiptCorrection, ReceiptCorrectionDocument, ReceiptDocument, ReceiptLine, ReceiptOccurrenceResolution, Stock,
+    PendingAllocation, PhysicalInventory, Putaway, Receipt,
+    ReceiptCorrection, ReceiptCorrectionDocument, ReceiptDocument, ReceiptLine, ReceiptOccurrenceProof, ReceiptOccurrenceResolution, Stock,
     StockTransfer, context_id, now_utc,
 )
 from .receiving import MAX_INT, ReceivingError, office_only, operation, quantity, remaining, request_key, required, required_note
@@ -30,16 +30,31 @@ def reconciliation_available(db):
         schema = inspect(db.connection())
         present = schema.has_table('receipt_occurrence_resolutions')
         if not present and schema.has_table('alembic_version') and db.scalar(text(
-            "SELECT count(*) FROM alembic_version WHERE version_num='ddn_0029'"
+            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0029','ddn_0030')"
         )):
             raise ReceivingError('A base está sem o livro obrigatório de reconciliações de entrada.', 503)
         db.info['receipt_reconciliation_available'] = present
     return db.info['receipt_reconciliation_available']
 
 
-def open_occurrences():
+def proof_available(db):
+    if not reconciliation_available(db):
+        return False
+    if 'receipt_proofs_available' not in db.info:
+        present = inspect(db.connection()).has_table('receipt_occurrence_proofs')
+        if not present and db.scalar(text("SELECT count(*) FROM alembic_version WHERE version_num='ddn_0030'")):
+            raise ReceivingError('A base está sem o livro obrigatório de provas físicas.', 503)
+        db.info['receipt_proofs_available'] = present
+    return db.info['receipt_proofs_available']
+
+
+def resolution_table(db):
+    return ReceiptOccurrenceProof if proof_available(db) else ReceiptOccurrenceResolution
+
+
+def open_occurrences(db):
     event = ReceiptCorrection.__table__
-    resolution = ReceiptOccurrenceResolution.__table__
+    resolution = resolution_table(db).__table__
     return select(event.c.id).where(event.c.kind == 'occurrence', ~select(resolution.c.id).where(
         resolution.c.context_id == event.c.context_id, resolution.c.occurrence_id == event.c.id).exists())
 
@@ -58,7 +73,7 @@ def eligible_stock(db):
         line.context_id == stock.context_id, line.id == event.line_id, receipt.code == stock.carga,
         line.artigo == stock.artigo, line.lote == stock.lote, or_(line.received_stacked == stock.stacked, legacy_type)
     ).correlate(Stock.__table__, ReceiptCorrection.__table__).exists()
-    return ~open_occurrences().where(event.context_id == stock.context_id,
+    return ~open_occurrences(db).where(event.context_id == stock.context_id,
         or_(event.stock_id == stock.id, event.stock_id.is_(None) & group)).correlate(Stock.__table__).exists()
 
 
@@ -70,7 +85,7 @@ def require_stock_clear(db, stock_id):
 
 
 def require_line_clear(db, line_id):
-    if reconciliation_available(db) and db.scalar(open_occurrences().where(
+    if reconciliation_available(db) and db.scalar(open_occurrences(db).where(
         ReceiptCorrection.__table__.c.context_id == context_id(db), ReceiptCorrection.__table__.c.line_id == line_id,
         ReceiptCorrection.__table__.c.stock_id.is_(None)
     ).limit(1)):
@@ -79,51 +94,52 @@ def require_line_clear(db, line_id):
 
 @operation(administrative=True)
 def resolve_occurrence(db, actor, receipt_id, occurrence_id, inventory_id, evidence):
-    if actor.role != 'admin' or not office_only(db) or not reconciliation_available(db):
+    from .inventorying import clock
+
+    if actor.role != 'admin' or not office_only(db) or not proof_available(db):
         raise ReceivingError('Reconciliação de ocorrências exclusiva do escritório Iberbag/Ovar.', 403)
     evidence = required_note(evidence, 'Prova documental e física da reconciliação')
     occurrence = db.get(ReceiptCorrection, occurrence_id)
     if not occurrence or occurrence.kind != 'occurrence' or occurrence.receipt_id != receipt_id:
         raise ReceivingError('Ocorrência de entrada inexistente.', 404)
-    previous = db.scalar(select(ReceiptOccurrenceResolution).where(
-        ReceiptOccurrenceResolution.occurrence_id == occurrence.id))
+    previous = db.scalar(select(ReceiptOccurrenceProof).where(ReceiptOccurrenceProof.occurrence_id == occurrence.id))
     if previous:
-        if (previous.inventory_id, previous.actor_id, previous.evidence) == (inventory_id, actor.id, evidence):
+        scope = db.get(InventoryScope, db.get(InventoryCount, previous.count_id).scope_id)
+        if (scope.inventory_id, previous.actor_id, previous.evidence) == (inventory_id, actor.id, evidence):
             return previous.id
         raise ReceivingError('Ocorrência já reconciliada com outra prova.')
+    stock = db.get(Stock, occurrence.stock_id) if occurrence.stock_id else None
+    if not stock or not stock.quantidade or db.scalar(select(PendingAllocation.id).where(
+        PendingAllocation.receipt_line_id == occurrence.line_id).limit(1)
+    ) or db.scalar(select(DispatchPick.id).join(DispatchLine).join(DispatchOrder).where(
+        DispatchOrder.status == 'confirmed', DispatchPick.carga == stock.carga, DispatchLine.artigo == stock.artigo,
+        DispatchLine.lote == stock.lote, DispatchLine.stacked == stock.stacked).limit(1)
+    ):
+        raise ReceivingError('O material exige prova específica da identidade e situação física no circuito comercial. A ocorrência mantém-se bloqueada.')
     inventory = db.get(PhysicalInventory, inventory_id)
     if not inventory or inventory.status != 'applied' or inventory.applied_at <= occurrence.created_at:
         raise ReceivingError('Indicar inventário aprovado após a deteção da ocorrência.')
-    source = db.get(ReceiptLine, occurrence.line_id)
-    receipt = db.get(Receipt, receipt_id)
-    check = select(Stock)
-    if occurrence.stock_id:
-        check = check.where(Stock.id == occurrence.stock_id)
-    else:
-        check = check.where(Stock.carga == receipt.code, Stock.artigo == source.artigo, Stock.lote == source.lote,
-                            or_(Stock.stacked == source.received_stacked, Stock.id.in_(select(Putaway.stock_id).where(
-                                Putaway.line_id == source.id, Putaway.status == 'confirmed'))))
-    balances = db.scalars(check).all()
-    locations = {row.local for row in balances if row.quantidade or occurrence.stock_id} or {'Chão'}
-    scopes = {scope.local:scope for scope in db.scalars(select(InventoryScope).where(
-        InventoryScope.inventory_id == inventory.id, InventoryScope.counted.is_(True),
-        InventoryScope.counted_at >= occurrence.created_at))}
-    if not locations <= scopes.keys():
-        raise ReceivingError('O inventário deve conferir todas as posições afetadas após a ocorrência.')
-    for row in balances:
-        if row.local not in locations:
-            continue
-        counted = db.scalar(select(InventoryCount.quantidade).where(
-            InventoryCount.scope_id == scopes[row.local].id, InventoryCount.artigo == row.artigo,
-            InventoryCount.lote == row.lote, InventoryCount.carga == row.carga, InventoryCount.stacked == row.stacked,
-            InventoryCount.pending.is_(False)))
-        if (counted or 0) != row.quantidade:
-            raise ReceivingError('O inventário não comprova o saldo atual do grupo afetado.')
-    resolution = ReceiptOccurrenceResolution(occurrence_id=occurrence.id, inventory_id=inventory.id,
-                                             actor_id=actor.id, evidence=evidence, created_at=now_utc())
+    position = db.scalar(select(InventoryScope).where(
+        InventoryScope.inventory_id == inventory.id, InventoryScope.local == stock.local,
+        InventoryScope.counted.is_(True), InventoryScope.counted_at >= occurrence.created_at))
+    if not position or position.local != json.loads(occurrence.details)['location']:
+        raise ReceivingError('Falta conferir a posição afetada após a ocorrência.')
+    approval_moves = db.scalar(select(func.ddn_receipt_count_clock(context_id(db), position.local, inventory.id)))
+    current_clock = clock(db, position.local)
+    if current_clock != position.clock + approval_moves:
+        raise ReceivingError('Houve movimentos após a conferência. Aprovar uma nova contagem da posição.')
+    counted = db.scalar(select(InventoryCount).where(
+        InventoryCount.scope_id == position.id, InventoryCount.artigo == stock.artigo, InventoryCount.lote == stock.lote,
+        InventoryCount.carga == stock.carga, InventoryCount.stacked == stock.stacked,
+        InventoryCount.pending.is_(False), InventoryCount.quantidade == stock.quantidade))
+    if not counted:
+        raise ReceivingError('O inventário deve conter prova específica da identidade e quantidade na posição afetada.')
+    resolution = ReceiptOccurrenceProof(occurrence_id=occurrence.id, count_id=counted.id,
+                                        quantity=counted.quantidade, position_clock=current_clock,
+                                        actor_id=actor.id, evidence=evidence, created_at=now_utc())
     db.add(resolution)
     db.add(Audit(username=actor.username, action='RECONCILIAR_OCORRENCIA_ENTRADA',
-                 details=f'Ocorrência {occurrence.id}; inventário {inventory.id}; {evidence}'))
+                 details=f'Ocorrência {occurrence.id}; inventário {inventory.id}; contagem {counted.id}; {evidence}'))
     db.flush()
     return resolution.id
 
@@ -183,9 +199,12 @@ def check_stock(db, receipt, line, ident, requested):
     if row.stacked != line.received_stacked:
         # Legacy lines may have been classified at putaway. Require a recorded
         # link instead of assuming that every balance of the lot has both types.
-        if line.received_stacked or not row.stacked or not db.scalar(select(Putaway.id).where(
+        typed_directly = db.scalar(select(Putaway.id).where(
             Putaway.line_id == line.id, Putaway.stock_id == row.id, Putaway.stacked.is_(True),
-            Putaway.status == 'confirmed').limit(1)):
+            Putaway.status == 'confirmed').limit(1))
+        if line.received_stacked or not row.stacked or (not typed_directly and not (
+            proof_available(db) and db.scalar(select(func.ddn_receipt_transferred_origin(context_id(db), line.id, row.id)))
+        )):
             raise ReceivingError('O tipo de palete na posição não está comprovado para esta linha.')
     require_stock_clear(db, row.id)
     if confirmed_picks(db, row.id):
@@ -517,3 +536,72 @@ def validate_snapshot(data):
                 or row['actor_id'] not in actors or not row['evidence'].strip()):
             raise ValueError('Resolução sem inventário posterior ou origem comprovada na ocorrência Iberbag.')
         resolved.add(event['id'])
+
+
+    scopes = {row['id']:row for row in data['inventory_scopes']}
+    counts = {row['id']:row for row in data['inventory_counts']}
+    picks = {row['id']:row for row in data['dispatch_picks']}
+    order_lines = {row['id']:row for row in data['dispatch_lines']}
+    orders = {row['id']:row for row in data['dispatch_orders']}
+    allocations = data['pending_allocations']
+    locations = {row['id']:row['label'] for row in data.get('physical_locations', ())}
+    inventory_moves = {}
+    for move in data.get('physical_location_events', ()):
+        if move['kind'] in ('inventory_hold','inventory_commit'):
+            key = (move['context_id'],locations[move['physical_id']],move['ref_id'])
+            inventory_moves[key] = inventory_moves.get(key, 0) + 1
+    proofs = set()
+    for row in data.get('receipt_occurrence_proofs', ()):
+        event = by_event.get(row['occurrence_id'])
+        item = counts.get(row['count_id'])
+        scope = scopes.get(item['scope_id']) if item else None
+        inventory = inventories.get(scope['inventory_id']) if scope else None
+        stock = stocks.get(event['stock_id']) if event else None
+        if (row['context_id'] != 1 or not event or event['kind'] != 'occurrence' or event['id'] in proofs
+                or not stock or not item or not scope or not inventory
+                or (item['context_id'],scope['context_id'],inventory['context_id']) != (1,1,1)
+                or item['pending'] or item['quantidade'] <= 0 or not scope['counted'] or inventory['status'] != 'applied'
+                or not scope['counted_at'] or not event['created_at'] <= scope['counted_at'] <= inventory['applied_at'] <= row['created_at']
+                or (item['artigo'],item['lote'],item['carga'],item['stacked']) != (
+                    stock['artigo'],stock['lote'],stock['carga'],stock['stacked'])
+                or scope['local'] != json.loads(event['details'])['location']
+                or row['quantity'] != item['quantidade']
+                or row['position_clock'] != scope['clock'] + inventory_moves.get((1,scope['local'],inventory['id']),0)
+                or row['actor_id'] not in actors or not row['evidence'].strip()):
+            raise ValueError('Prova específica divergente na resolução de entrada Iberbag.')
+        if any(a['receipt_line_id'] == event['line_id'] and a['created_at'] <= row['created_at'] for a in allocations):
+            raise ValueError('Prova de inventário usada para material atribuído Iberbag.')
+        for pick in picks.values():
+            if pick['context_id'] != 1 or pick['carga'] != item['carga']:
+                continue
+            line = order_lines[pick['line_id']]
+            order = orders[line['order_id']]
+            if (line['artigo'],line['lote'],line['stacked']) == (item['artigo'],item['lote'],item['stacked']) and (
+                order['status'] == 'confirmed' and order['confirmed_at'] <= row['created_at']
+            ):
+                raise ValueError('Prova de inventário usada para material descontado Iberbag.')
+        proofs.add(event['id'])
+
+    tasks = {row['id']:row for row in data['putaways']}
+    holds = {(row['context_id'],row['ref_id']):row for row in data.get('physical_location_events', ())
+             if row['kind'] == 'putaway_hold'}
+    for row in data.get('receipt_putaway_replacements', ()):
+        old = tasks.get(row['old_task_id'])
+        new = tasks.get(row['new_task_id'])
+        event = by_event.get(row['correction_id'])
+        hold = holds.get((row['context_id'],row['new_task_id']))
+        old_hold = holds.get((row['context_id'],row['old_task_id']))
+        if (row['context_id'] != 1 or not old or not new or not event or not hold or not old_hold
+                or (old['context_id'],new['context_id'],event['context_id']) != (1,1,1)
+                or old['status'] != 'cancelled' or new['status'] != 'confirmed'
+                or old['local'] != new['local'] or old['quantidade'] != 1 or new['quantidade'] != 1
+                or event['kind'] != 'identity' or not event['target_created'] or event['quantity'] != 1
+                or event['line_id'] != old['line_id'] or event['target_line_id'] != new['line_id']
+                or row['actor_id'] not in actors or row['actor_id'] != new['created_by']
+                or hold['physical_id'] != old_hold['physical_id'] or hold['actor_id'] != row['actor_id']
+                or hold['reason'] != row['evidence']
+                or json.loads(hold['before_state'])['source_id'] != old['id']
+                or json.loads(hold['before_state'])['state'] != 'pending_putaway'
+                or not new['document_pdf']
+                or hashlib.sha256(new['document_pdf']).hexdigest() != new['document_sha256']):
+            raise ValueError('Reconciliação de arrumação revista divergente do livro físico ou do PDF.')

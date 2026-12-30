@@ -75,7 +75,10 @@ Antes de cada alteração, consultar o código e apenas a documentação relevan
 - A partir de `ddn_0028`, corrigir entradas confirmadas por revisão compensatória
   com motivo, evidência, PDF arquivado e revalidação dos saldos. Manter as linhas,
   movimentos e documentos originais. Uma revisão invalida tarefas de arrumação
-  anteriores. Material já descontado ou expedido exige reconciliação do escritório.
+  anteriores. A partir de `ddn_0030`, confirmar novos rascunhos com o digest
+  da pré-visualização. Só reconciliar stock disponível com contagem de identidade
+  corrente e específica. Manter bloqueado material atribuído ou descontado
+  que exija prova do circuito comercial.
   Preservar integralmente o bloqueio de aumentos por inventário em cargas com
   saldo por arrumar. Ver `docs/ENTRADAS_E_ARRUMACAO.md`.
 - Em saídas comerciais Iberbag/Ovar, selecionar FIFO por tipo, partilhando a

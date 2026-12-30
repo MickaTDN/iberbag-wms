@@ -1,4 +1,5 @@
 from conftest import BACKUP_PASSWORD
+from conftest import confirm_reviewed_receipt
 from conftest import login_data
 import json
 import re
@@ -399,7 +400,7 @@ def test_draft_lot_typo_can_be_corrected_but_confirmed_identity_is_binding(wareh
         key=secrets.token_hex(16)
         ident=receiving.save_receipt(db,actor,key,'LOAD','2026-01-01',[('TYPO','NEWLOT','1')])
         receiving.save_receipt(db,actor,key,'LOAD','2026-01-01',[('CORRECT','NEWLOT','1')],ident,1)
-        receiving.confirm_receipt(db,actor,ident,2)
+        confirm_reviewed_receipt(db,actor,ident,2)
         with pytest.raises(receiving.ReceivingError):
             receiving.save_receipt(db,actor,secrets.token_hex(16),'BAD','2026-01-01',[('TYPO','NEWLOT','1')])
 
@@ -408,7 +409,7 @@ def test_positive_inventory_does_not_duplicate_pending_receipt(warehouse):
     engine,accounts=warehouse; actor=accounts['admin'][0]
     with Session(engine) as db:
         receipt=receiving.save_receipt(db,actor,secrets.token_hex(16),'REAL-RECEIPT','2026-01-01',[('A','NEW-L','1')])
-        receiving.confirm_receipt(db,actor,receipt,1)
+        confirm_reviewed_receipt(db,actor,receipt,1)
     ident,scopes=inventory(engine,actor)
     count(engine,actor,scopes['Chão'],[('A','NEW-L','REAL-RECEIPT','1')]);submit(engine,actor,ident)
     with pytest.raises(receiving.ReceivingError,match='por arrumar'):approve(engine,actor,ident)
@@ -459,7 +460,7 @@ def test_iberbag_pending_load_allows_negative_adjustment_and_other_load(restrict
     with Session(engine) as db:
         receipt = receiving.save_receipt(db, actor, secrets.token_hex(16), code, '2026-01-01',
                                          [('ART', 'LOT', '1'), ('ART-2', 'LOT-2', '1')])
-        receiving.confirm_receipt(db, actor, receipt, 1)
+        confirm_reviewed_receipt(db, actor, receipt, 1)
         placed = db.scalar(select(ReceiptLine.id).where(ReceiptLine.receipt_id == receipt, ReceiptLine.lote == 'LOT'))
         pending = db.scalar(select(ReceiptLine.id).where(ReceiptLine.receipt_id == receipt, ReceiptLine.lote == 'LOT-2'))
         putaway = receiving.review_putaway(db, actor, secrets.token_hex(16), placed, 'Chão', '1')
@@ -580,7 +581,7 @@ def test_inventory_pending_load_guard_is_exclusive_to_iberbag(warehouse):
     code = 'CARGA-IGUAL'
     with scoped(engine, other) as db:
         receipt = receiving.save_receipt(db, actor, secrets.token_hex(16), code, '2026-01-01', [('A', 'L', '1')])
-        receiving.confirm_receipt(db, actor, receipt, 1)
+        confirm_reviewed_receipt(db, actor, receipt, 1)
         exact = inv.create_inventory(db, actor, secrets.token_hex(16), 'Contagem fictícia', 'partial', ['Chão'])
         scope, = inv.scopes(db, exact)
         inv.save_count(db, actor, scope.id, scope.version, [('A', 'L', code, '1')])

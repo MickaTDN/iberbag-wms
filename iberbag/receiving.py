@@ -6,7 +6,7 @@ import json
 import re
 from sqlalchemy import select, func, text, delete
 from sqlalchemy.exc import IntegrityError, DataError
-from .database import (User, Receipt, ReceiptLine, Putaway, Stock, Carga, Location, Audit, context_id, now_utc)
+from .database import (User, Receipt, ReceiptLine, Putaway, ReceiptPutawayReplacement, Stock, Carga, Location, Audit, context_id, now_utc)
 from .location_rules import is_floor
 from .warehouse_settings import validate_location, WarehouseError
 
@@ -339,17 +339,27 @@ def confirm_putaway(db, actor, putaway_id):
 
 
 @operation(administrative=True)
-def reconcile_putaway(db, actor, putaway_id, revision, evidence):
-    from .physical_locations import common_state
-    from .receipt_corrections import latest
+def reconcile_putaway(db, actor, putaway_id, revision, evidence, *, article=None, lot=None):
+    from .physical_locations import common_state, _emit
+    from .receipt_corrections import latest, proof_available, require_line_clear
 
     if actor.role != 'admin' or not office_only(db):
         raise ReceivingError('Reconciliação de arrumação exclusiva do escritório Iberbag/Ovar.', 403)
-    evidence = required_note(evidence, 'Prova da presença, etiqueta e identidade originais na posição')
+    evidence = required_note(evidence, 'Prova da presença, etiqueta e identidade na posição')
     record = db.scalar(select(Putaway).where(Putaway.id == putaway_id).with_for_update())
     if not record:
         raise ReceivingError('Tarefa de arrumação inexistente.', 404)
     details = f'Arrumação {record.id}; revisão {revision}; {evidence}'
+    if record.status == 'cancelled' and proof_available(db):
+        from .database import ReceiptCorrection
+        previous = db.scalar(select(ReceiptPutawayReplacement).where(ReceiptPutawayReplacement.old_task_id == record.id))
+        if previous:
+            event = db.get(ReceiptCorrection, previous.correction_id)
+            if (previous.actor_id, previous.evidence, event.revision, event.article, event.lot) == (
+                actor.id, evidence, revision, article, lot
+            ):
+                return previous.new_task_id
+            raise ReceivingError('A tarefa já foi reconciliada com outra identidade ou prova.')
     if record.status == 'confirmed' and db.scalar(select(Audit.id).where(
         Audit.username == actor.username, Audit.action == 'RECONCILIAR_ARRUMACAO', Audit.details == details
     ).limit(1)):
@@ -362,6 +372,28 @@ def reconcile_putaway(db, actor, putaway_id, revision, evidence):
             or position['source_id'] != record.id or position['source_kind'] != 'putaway'
             or position['context_id'] != context_id(db)):
         raise ReceivingError('A tarefa antiga já não corresponde à atribuição exclusiva da posição.')
+    if proof_available(db) and current.kind == 'identity' and current.line_id == line.id and remaining(db, line) == 0:
+        require_line_clear(db, line.id)
+        target = db.get(ReceiptLine, current.target_line_id)
+        if (not target or (article, lot) != (target.artigo, target.lote)
+                or current.stock_id or not current.target_created or current.quantity != 1
+                or line.quantidade != 1 or remaining(db, target) != 1):
+            raise ReceivingError('A identidade revista e a palete única têm de ser comprovadas na posição.')
+        import secrets
+        replacement = Putaway(request_key=secrets.token_hex(16), line_id=target.id, local=record.local,
+                              quantidade=1, created_by=actor.id, stacked=False)
+        db.add(replacement)
+        db.flush()
+        db.add(ReceiptPutawayReplacement(old_task_id=record.id, new_task_id=replacement.id,
+                                         correction_id=current.id, actor_id=actor.id, evidence=evidence,
+                                         created_at=now_utc()))
+        db.flush()
+        record.status = 'cancelled'
+        db.flush()
+        _emit(db, actor, record.local, 'putaway_hold', replacement.id, reason=evidence)
+        record = replacement
+    elif (article or lot) and (article, lot) != (line.artigo, line.lote):
+        raise ReceivingError('A identidade conferida não corresponde à tarefa ou à revisão comprovada.')
     result = commit_putaway(db, actor, record, reconciliation=evidence)
     db.add(Audit(username=actor.username, action='RECONCILIAR_ARRUMACAO', details=details))
     return result

@@ -1,4 +1,5 @@
 """Synthetic PostgreSQL phase-one Iberbag contract tests."""
+from conftest import confirm_reviewed_receipt
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import hashlib
@@ -22,7 +23,7 @@ from test_transfer import pg_databases
 
 def receive(db, admin, rows=(('ORIGINAL','L1','3'),), code='ENTRADA-FICT'):
     ident = receiving.save_receipt(db,admin,token_hex(16),code,'2026-03-04',list(rows))
-    receiving.confirm_receipt(db,admin,ident,1)
+    confirm_reviewed_receipt(db,admin,ident,1)
     return ident, db.scalars(select(ReceiptLine).where(ReceiptLine.receipt_id==ident).order_by(ReceiptLine.id)).all()
 
 
@@ -149,10 +150,10 @@ def test_pending_priority_and_manual_conflicts(restricted_web):
         assert next(o for o in options if o['id']==specific)['lot']=='LOTE'
         for choices in (None,{line.id:999999}):
             with pytest.raises(receiving.ReceivingError,match='selecionar'):
-                receiving.confirm_receipt(db,admin,receipt,1,choices)
+                confirm_reviewed_receipt(db,admin,receipt,1,choices)
             assert db.get(Receipt,receipt).status=='draft'
             assert not commercial.allocations(db,receipt)
-        receiving.confirm_receipt(db,admin,receipt,1,{line.id:tied})
+        confirm_reviewed_receipt(db,admin,receipt,1,{line.id:tied})
         assert commercial.allocations(db,receipt)[0][3].id==tied
         assert commercial.allocations(db,first)[0][3].id==early
 
@@ -320,7 +321,7 @@ def test_upgrade_preserves_old_receipt_and_encrypted_restore_reconciles_revision
     backup.backup(engine,pre,runner=docker_client,passphrase=BACKUP_PASSWORD)
     old_target=pg_databases(restricted=True)
     assert backup.restore(old_target,pre,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,pre)['revision']==REVISION=='ddn_0029'
+    assert apply_upgrade(engine,pre)['revision']==REVISION=='ddn_0030'
     with Session(engine) as db:
         assert db.get(ReceiptDocument,receipt).pdf==original
         assert revisions.version(db,receipt)==0
@@ -427,9 +428,9 @@ def test_exact_and_article_only_lines_in_one_order_require_line_choice(warehouse
         options=commercial.incoming_plan(db,receipt)[0]['choices']
         assert len(options)==2 and {choice['id'] for choice in options}=={order}
         with pytest.raises(receiving.ReceivingError,match='linha explicitamente'):
-            receiving.confirm_receipt(db,admin,receipt,1,{line.id:order})
+            confirm_reviewed_receipt(db,admin,receipt,1,{line.id:order})
         exact=next(choice for choice in options if choice['lot']=='LOTE')
-        receiving.confirm_receipt(db,admin,receipt,1,{line.id:[(order,exact['line_id'])]})
+        confirm_reviewed_receipt(db,admin,receipt,1,{line.id:[(order,exact['line_id'])]})
         assert commercial.allocations(db,receipt)[0][2].id==exact['line_id']
 
 

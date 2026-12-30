@@ -14,7 +14,12 @@
 {% if user.role == 'admin' and shared_position and stale and active_context_id == 1 %}
 <form method="post" action="/putaway/{{ operation.id }}/reconcile">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><input type="hidden" name="revision" value="{{ revision }}">
-<label><input name="physically_present" type="checkbox" value="1" required>Confirmei a presença e a identidade originais da palete nesta posição</label>
+<label><input name="physically_present" type="checkbox" value="1" required>Confirmei a presença e a identidade da palete nesta posição</label>
+{% if revised_identity %}
+<p>Identidade revista esperada {{ revised_identity[0] }} / {{ revised_identity[1] }}.</p>
+<label>Artigo conferido <input name="article" maxlength="120" required></label>
+<label>Lote conferido <input name="lot" maxlength="120" required></label>
+{% endif %}
 <label>Prova física e identificação <input name="evidence" maxlength="2000" required></label>
 <button class="btn">Reconciliar arrumação na posição</button>
 </form>

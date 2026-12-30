@@ -228,10 +228,11 @@ def render_receipt_detail(request, db, user, sess, receipt_id, choices=None, int
         except service.ReceivingError as error:preview_error=str(error)
     history = db.scalars(select(ReceiptCorrection).where(ReceiptCorrection.receipt_id == receipt.id)
                          .order_by(ReceiptCorrection.id.desc())).all() if revisions.available(db) else []
-    from .database import PhysicalLocationState, ReceiptOccurrenceResolution
+    from .database import PhysicalLocationState
     resolved, stale_tasks = set(), []
     if revisions.reconciliation_available(db):
-        resolved = set(db.scalars(select(ReceiptOccurrenceResolution.occurrence_id).join(ReceiptCorrection).where(
+        book = revisions.resolution_table(db)
+        resolved = set(db.scalars(select(book.occurrence_id).join(ReceiptCorrection).where(
             ReceiptCorrection.receipt_id == receipt.id)))
         current = revisions.latest(db, receipt.id) if user.role == 'admin' else None
         if current:
@@ -339,7 +340,10 @@ def putaway_detail(operation_id: int, request: Request, db: Session = Depends(da
     receipt = db.get(Receipt, line.receipt_id)
     current = revisions.latest(db, receipt.id)
     stale = bool(current and current.putaway_cutoff >= operation.id)
+    revised_identity = (revisions.proof_available(db) and stale and current.kind == 'identity' and
+                        current.line_id == line.id and service.remaining(db, line) == 0)
     return render(request, 'putaway_detail.html', context(request, user, sess, operation=operation,
+        revised_identity=(current.article, current.lot) if revised_identity else None,
         line=line, receipt=receipt, shared_position=shared, stale=stale, revision=current.revision if current else 0))
 
 
@@ -350,8 +354,9 @@ def reconcile_putaway(operation_id: int, request: Request, data: dict=Depends(re
     try:
         if data.get('physically_present') != '1':
             raise service.ReceivingError('Confirmar a presença física e a identificação na posição.')
-        service.reconcile_putaway(db, user.id, operation_id, integer(data.get('revision')), data.get('evidence'))
-        return redirect(f'/putaway/{operation_id}')
+        revised = service.reconcile_putaway(db, user.id, operation_id, integer(data.get('revision')), data.get('evidence'),
+                                            article=data.get('article'), lot=data.get('lot'))
+        return redirect(f'/putaway/{revised}')
     except service.ReceivingError as error:
         return failure(request, user, sess, error)
 

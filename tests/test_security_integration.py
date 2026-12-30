@@ -10,6 +10,7 @@ from sqlalchemy import MetaData, Table, event, select, text
 from sqlalchemy.exc import DBAPIError
 
 from conftest import BACKUP_PASSWORD
+from conftest import confirm_reviewed_receipt
 from iberbag import backup, dispatching, inventorying, receiving, transfer, transferring
 from iberbag.backup_crypto import encrypt
 from iberbag.database import (Base, ReceiptLine, Stock, DispatchDocument,
@@ -33,7 +34,7 @@ def full_history(engine, actor):
     prepared = prepare(engine, actor, 1, 7)
     with scoped(engine) as db:
         entry = receiving.save_receipt(db, actor, secrets.token_hex(16), 'NEXT', '2020-01-03', [('ART', 'LOT', '4')])
-        receiving.confirm_receipt(db, actor, entry, 1)
+        confirm_reviewed_receipt(db, actor, entry, 1)
         line = db.scalar(select(ReceiptLine.id).where(ReceiptLine.receipt_id == entry))
         placed = receiving.review_putaway(db, actor, secrets.token_hex(16), line, 'Chão', '2')
         receiving.confirm_putaway(db, actor, placed)

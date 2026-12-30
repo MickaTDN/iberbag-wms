@@ -607,6 +607,29 @@ class ReceiptOccurrenceResolution(Scoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class ReceiptOccurrenceProof(Scoped, Base):
+    __tablename__ = 'receipt_occurrence_proofs'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    occurrence_id: Mapped[int] = mapped_column(ForeignKey('receipt_corrections.id'), nullable=False)
+    count_id: Mapped[int] = mapped_column(ForeignKey('inventory_counts.id'), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    position_clock: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class ReceiptPutawayReplacement(Scoped, Base):
+    __tablename__ = 'receipt_putaway_replacements'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    old_task_id: Mapped[int] = mapped_column(ForeignKey('putaways.id'), nullable=False)
+    new_task_id: Mapped[int] = mapped_column(ForeignKey('putaways.id'), nullable=False)
+    correction_id: Mapped[int] = mapped_column(ForeignKey('receipt_corrections.id'), nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
 class ContainerReceipt(Scoped, Base):
     __tablename__ = 'iberbag_container_receipts'
     id: Mapped[int] = mapped_column(primary_key=True)

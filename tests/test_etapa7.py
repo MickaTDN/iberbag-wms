@@ -1,5 +1,6 @@
 from legacy_catalogue import seed_legacy_catalogue
 from conftest import BACKUP_PASSWORD
+from conftest import confirm_reviewed_receipt
 from conftest import login_data
 """Etapa 7: exclusively synthetic PostgreSQL warehouse/accounting scenarios."""
 import json
@@ -42,7 +43,7 @@ def confirm(engine,actor,ident):
 def incoming(engine,actor,qty,code=None,do_confirm=True):
     with Session(engine) as db:
         ident=receipt.save_receipt(db,actor,secrets.token_hex(16),code or secrets.token_hex(8),'2026-01-10',[('A','L',str(qty))])
-        if do_confirm:receipt.confirm_receipt(db,actor,ident,1)
+        if do_confirm:confirm_reviewed_receipt(db,actor,ident,1)
         line=db.scalar(select(ReceiptLine.id).where(ReceiptLine.receipt_id==ident))
         return ident,line
 
@@ -106,7 +107,7 @@ def test_pending_loading_date_priority_partial_full_and_normal_excess(restricted
     first,line1=incoming(engine,actor,2)
     with Session(engine) as db:
         assert biz.satisfied(db,p1)==2 and biz.satisfied(db,p2)==0 and receipt.remaining(db,db.get(ReceiptLine,line1))==0
-        receipt.confirm_receipt(db,actor,first,1)
+        confirm_reviewed_receipt(db,actor,first,1)
         assert biz.satisfied(db,p1)==2
     second,line2=incoming(engine,actor,8)
     with Session(engine) as db:
@@ -137,7 +138,7 @@ def test_preview_is_read_only_and_confirm_allocates_current_balance(warehouse):
         assert biz.satisfied(db,pending)==0 and db.get(ReceiptDocument,first) is None
     incoming(engine,actor,2)
     with Session(engine) as db:
-        receipt.confirm_receipt(db,actor,first,1)
+        confirm_reviewed_receipt(db,actor,first,1)
         assert biz.satisfied(db,pending)==3 and receipt.remaining(db,db.get(ReceiptLine,line))==1
         content=pdf_text(db.get(ReceiptDocument,first).pdf);assert 'Stock normal' in content
 
@@ -148,7 +149,7 @@ def test_receipt_pdf_failure_rolls_back_entire_allocation(restricted_web,monkeyp
     order,pending=shortage(engine,actor,3);ident,line=incoming(engine,actor,2,do_confirm=False)
     def fail(*args):raise RuntimeError('Falha fictícia de impressão')
     monkeypatch.setattr(commercial_pdf,'render_receipt',fail)
-    with Session(engine) as db,pytest.raises(RuntimeError):receipt.confirm_receipt(db,actor,ident,1)
+    with Session(engine) as db,pytest.raises(RuntimeError):confirm_reviewed_receipt(db,actor,ident,1)
     with Session(engine) as db:
         assert db.get(Receipt,ident).status=='draft' and biz.satisfied(db,pending)==0
         assert db.get(ReceiptDocument,ident) is None
@@ -215,12 +216,24 @@ def test_concurrent_confirm_creates_one_pending_and_no_negative(warehouse):
         assert db.scalar(select(func.sum(Stock.quantidade)))==0
 
 
+def confirm_concurrent_receipt(db, actor, ident):
+    try:
+        return confirm_reviewed_receipt(db, actor, ident, 1)
+    except receipt.ReceivingError as error:
+        # A concurrent stock transaction can invalidate the displayed plan.
+        # The office must review the new balances before trying again.
+        if 'desde a pré-visualização' not in str(error):
+            raise
+        assert db.get(Receipt, ident).status == 'draft'
+        return confirm_reviewed_receipt(db, actor, ident, 1)
+
+
 def test_concurrent_entries_cannot_overfill_pending(restricted_web):
     _,owner,engine,_,accounts,_=restricted_web;actor=accounts['admin'][0];add_stock(owner,'KNOWN',qty=0);order,pending=shortage(engine,actor,3)
     r1,l1=incoming(engine,actor,2,do_confirm=False);r2,l2=incoming(engine,actor,2,do_confirm=False);barrier=Barrier(2)
     def run(ident):
         barrier.wait(timeout=5)
-        with Session(engine) as db:return receipt.confirm_receipt(db,actor,ident,1)
+        with Session(engine) as db:return confirm_concurrent_receipt(db,actor,ident)
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures=[pool.submit(run,r) for r in (r1,r2)];assert {f.result(timeout=20) for f in futures}=={r1,r2}
     with Session(engine) as db:
@@ -236,7 +249,7 @@ def test_competing_preparations_and_receipt_are_serializable(warehouse):
         barrier.wait(timeout=5)
         try:
             with Session(engine) as db:
-                return dispatch.confirm_preparation(db,actor,ident) if action=='out' else receipt.confirm_receipt(db,actor,ident,1)
+                return dispatch.confirm_preparation(db,actor,ident) if action=='out' else confirm_concurrent_receipt(db,actor,ident)
         except receipt.ReceivingError:return None
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures=[pool.submit(run,action,ident) for action,ident in [('out',first),('out',second),('in',receipt_id)]]
@@ -266,10 +279,10 @@ def test_legacy_reservations_block_pending_allocation_and_transfers_remain_prote
     legacy=legacy_order(engine,actor);legacy_review(engine,actor,legacy)
     r,l=incoming(engine,actor,2,do_confirm=False)
     with Session(engine) as db:
-        with pytest.raises(receipt.ReceivingError,match='Reservas antigas'):receipt.confirm_receipt(db,actor,r,1)
+        with pytest.raises(receipt.ReceivingError,match='Reservas antigas'):confirm_reviewed_receipt(db,actor,r,1)
         assert db.get(Receipt,r).status=='draft'
         dispatch.cancel_order(db,actor,legacy,'Recolha não iniciada',True)
-        receipt.confirm_receipt(db,actor,r,1)
+        confirm_reviewed_receipt(db,actor,r,1)
         assert db.get(Stock,stock).quantidade==1
 
 
@@ -478,7 +491,7 @@ def test_same_receipt_concurrent_retry_does_not_duplicate_allocation(restricted_
     ident,line=incoming(engine,actor,2,do_confirm=False);barrier=Barrier(2)
     def run():
         barrier.wait(timeout=5)
-        with Session(engine) as db:return receipt.confirm_receipt(db,actor,ident,1)
+        with Session(engine) as db:return confirm_reviewed_receipt(db,actor,ident,1)
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures=[pool.submit(run) for _ in range(2)]
         assert [f.result(timeout=20) for f in futures]==[ident,ident]
@@ -543,7 +556,7 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
     backup.backup(engine, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
     restored = pg_databases(restricted=True)
     assert backup.restore(restored, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
-    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0029'
+    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0030'
     with Session(engine) as db:
         assert db.get(DispatchOrder, ident).reference == 'RASCUNHO CLEVO'
         commercial = db.get(CommercialPreparation, ident)
@@ -572,8 +585,10 @@ def test_clevo_runtime_receipt_confirms_two_pending_and_one_for_putaway(restrict
         assert db.get(ReceiptDocument, ident) is None
     with TestClient(app) as client:
         client.cookies.set('wms_session', tokens['admin'][0])
+        page = client.get(f'/receipts/{ident}')
+        digest = re.search(r'name="preview_digest" value="([a-f0-9]+)"', page.text).group(1)
         confirmed = client.post(f'/receipts/{ident}/confirm', data={
-            'csrf': tokens['admin'][1], 'context_id': '1', 'version': '1',
+            'csrf': tokens['admin'][1], 'context_id': '1', 'version': '1', 'preview_digest': digest,
         }, follow_redirects=False)
         assert confirmed.status_code == 303
         archive = client.get(f'/receipts/{ident}/document.pdf')
@@ -586,7 +601,7 @@ def test_clevo_runtime_receipt_confirms_two_pending_and_one_for_putaway(restrict
         assert biz.satisfied(db, pending) == 2
         assert receipt.remaining(db, db.get(ReceiptLine, line)) == 1
         assert db.get(DispatchDocument, order).pdf == archived
-        receipt.confirm_receipt(db, admin, ident, 1)
+        confirm_reviewed_receipt(db, admin, ident, 1)
         assert db.get(ReceiptDocument, ident).pdf == archive.content
         assert len(biz.allocations(db, ident)) == 1
 
@@ -664,16 +679,16 @@ def test_article_only_pending_matches_receipt_without_existing_stock(restricted_
             preview = biz.incoming_plan(db, receipt_id)
             assert [order['id'] for order in preview[0]['choices']] == orders
             with pytest.raises(receipt.ReceivingError, match='selecionar'):
-                receipt.confirm_receipt(db, admin, receipt_id, 1)
+                confirm_reviewed_receipt(db, admin, receipt_id, 1)
             with pytest.raises(receipt.ReceivingError, match='Administrador'):
-                receipt.confirm_receipt(db, operator, receipt_id, 1, {line.id: orders[0]})
+                confirm_reviewed_receipt(db, operator, receipt_id, 1, {line.id: orders[0]})
             assert db.get(Receipt, receipt_id).status == 'draft'
             assert db.get(ReceiptDocument, receipt_id) is None
-            receipt.confirm_receipt(db, admin, receipt_id, 1, {line.id: orders[-1]})
-            receipt.confirm_receipt(db, admin, receipt_id, 1, {line.id: orders[-1]})
+            confirm_reviewed_receipt(db, admin, receipt_id, 1, {line.id: orders[-1]})
+            confirm_reviewed_receipt(db, admin, receipt_id, 1, {line.id: orders[-1]})
         else:
-            receipt.confirm_receipt(db, admin, receipt_id, 1)
-            receipt.confirm_receipt(db, admin, receipt_id, 1)
+            confirm_reviewed_receipt(db, admin, receipt_id, 1)
+            confirm_reviewed_receipt(db, admin, receipt_id, 1)
         result = biz.allocations(db, receipt_id)
         if matches:
             allocation, _, demand, order, _, received, _ = result[0]

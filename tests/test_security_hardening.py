@@ -22,6 +22,7 @@ from iberbag import workbook, backup
 from iberbag.backup_crypto import encrypt, decrypt
 from iberbag.private_files import private_folder
 from conftest import login_data, BACKUP_PASSWORD
+from conftest import confirm_reviewed_receipt
 from test_receiving import warehouse, receive, draft
 from test_transfer import pg_databases, docker_client
 
@@ -163,7 +164,7 @@ def test_runtime_role_cannot_ddl_or_erase_audit_and_can_move(warehouse):
                 with pytest.raises(DBAPIError),runtime.begin() as c:c.execute(text(statement))
             with Session(runtime) as db:
                 ident=receiving.save_receipt(db,accounts['operador'][0],secrets.token_hex(16),'SECURITY-FICTICIA','2026-01-01',[('ART','LOT','1')])
-                receiving.confirm_receipt(db,accounts['operador'][0],ident,1)
+                confirm_reviewed_receipt(db,accounts['operador'][0],ident,1)
         finally:runtime.dispose()
     finally:
         with admin.begin() as c:

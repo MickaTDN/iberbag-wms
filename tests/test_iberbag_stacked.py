@@ -21,6 +21,7 @@ from test_receiving import warehouse, receive
 from test_transfer import pg_databases, docker_client
 from test_security_regressions import restricted_web
 from conftest import BACKUP_PASSWORD
+from conftest import confirm_reviewed_receipt
 
 
 def place(engine, actor, line, qty, stacked=False, local='Chão'):
@@ -91,7 +92,7 @@ def test_stacked_fifo_each_type_unknown_dates_and_no_fallback(warehouse):
     engine,u=warehouse;actor=u['admin'][0]
     for date,code in [('2026-01-01','OLDER'),('2026-01-02','NEWER')]:
         with Session(engine) as db:
-            ident=r.save_receipt(db,actor,secrets.token_hex(16),code,date,[('ART','LOT','4')]);r.confirm_receipt(db,actor,ident,1)
+            ident=r.save_receipt(db,actor,secrets.token_hex(16),code,date,[('ART','LOT','4')]);confirm_reviewed_receipt(db,actor,ident,1)
             line=db.scalar(select(m.ReceiptLine.id).where(m.ReceiptLine.receipt_id==ident))
         place(engine,actor,line,2);place(engine,actor,line,2,True)
     for stacked in (False,True):
@@ -290,7 +291,7 @@ def test_stacked_upgrade18_encrypted_backup_restore_and_historical_documents(pg_
     with engine.connect() as conn:before=transfer.inventory(transfer.read_data(conn))
     folder=tmp_path/'before19';backup.backup(engine,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)
     assert backup.restore(restored,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0029'
+    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0030'
     with engine.connect() as conn:
         assert transfer.inventory(transfer.read_data(conn))==before
         assert conn.scalar(text('SELECT quantidade FROM stock'))==7 and conn.scalar(text('SELECT stacked FROM stock')) is False
@@ -497,8 +498,8 @@ def test_explicit_stacked_reception_settles_only_oldest_pairs(warehouse):
             d.confirm_preparation(db, actor, ident)
         receipt_id = r.save_receipt(db, actor, secrets.token_hex(16), 'PAIRS', '2026-02-01',
                                     [('ART', 'LOT', '3', True)])
-        r.confirm_receipt(db, actor, receipt_id, 1)
-        r.confirm_receipt(db, actor, receipt_id, 1)
+        confirm_reviewed_receipt(db, actor, receipt_id, 1)
+        confirm_reviewed_receipt(db, actor, receipt_id, 1)
         found = [(order.id, allocation.quantidade) for allocation, _, _, order, *_ in c.allocations(db, receipt_id)]
         assert found == [(orders[1], 2), (orders[2], 1)]
         assert WARNING in text_pdf(db.get(m.ReceiptDocument, receipt_id).pdf)
@@ -507,7 +508,7 @@ def test_explicit_stacked_reception_settles_only_oldest_pairs(warehouse):
             m.CustomerPending.line_id == d.lines(db, orders[0])[0].id))) == 0
         next_id = r.save_receipt(db, actor, secrets.token_hex(16), 'REMAINDER', '2026-02-02',
                                  [('ART', 'LOT', '2', True)])
-        r.confirm_receipt(db, actor, next_id, 1)
+        confirm_reviewed_receipt(db, actor, next_id, 1)
         line = db.scalar(select(m.ReceiptLine).where(m.ReceiptLine.receipt_id == next_id))
         assert r.remaining(db, line) == 1
         with pytest.raises(r.ReceivingError, match='conjuntos sobrepostos'):

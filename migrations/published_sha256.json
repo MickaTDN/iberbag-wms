@@ -30,5 +30,7 @@
   "migrations/versions/ddn_0028_receipt_corrections.py": "b1a0734993059a4382dc0a4c4026956bb7dbc29234106702134c63c118878808",
   "migrations/versions/ddn_0028_receipt_corrections.sql": "e0e03e41012edb3f85eae018d06c6c3b8f446f747ec34f4a3586ed6e1c073397",
   "migrations/versions/ddn_0029_receipt_reconciliation.py": "c94fa4308f83349f3aa64ac5106c7df934428c753cbce41f8ebe0cb4b91a10d4",
-  "migrations/versions/ddn_0029_receipt_reconciliation.sql": "10636325e95d695bfea8d1739d3afe757a8c32a138412a15428293b8324580e2"
+  "migrations/versions/ddn_0029_receipt_reconciliation.sql": "10636325e95d695bfea8d1739d3afe757a8c32a138412a15428293b8324580e2",
+  "migrations/versions/ddn_0030_receipt_residuals.py": "804c0a76c9ed50ed328e66c1b602f718dd2edca98909372ee2d818b89028b547",
+  "migrations/versions/ddn_0030_receipt_residuals.sql": "bb54bed9c2b297a26810cb752d1db2a835e34e1fd196fc983cbe6a5c920bbb12"
 }

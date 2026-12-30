@@ -1,4 +1,5 @@
 """Directed reproductions of the independent Iberbag audit, using restricted PostgreSQL."""
+from conftest import confirm_reviewed_receipt
 from datetime import date
 from secrets import token_hex
 
@@ -91,7 +92,7 @@ def test_preview_consumes_choices_before_later_receipt_lines(restricted_web):
         lines = db.scalars(select(ReceiptLine).where(ReceiptLine.receipt_id == receipt).order_by(ReceiptLine.id)).all()
         plan = commercial.incoming_plan(db, receipt, {lines[0].id:first})
         assert [(row['order'].id,row['quantidade']) for row in plan if row.get('pending')] == [(first,2),(second,2)]
-        receiving.confirm_receipt(db, admin, receipt, 1, {lines[0].id:first})
+        confirm_reviewed_receipt(db, admin, receipt, 1, {lines[0].id:first})
         assert db.get(Receipt, receipt).status == 'confirmed'
 
 
@@ -147,7 +148,7 @@ def test_admin_can_intervene_on_historical_operator_draft(restricted_web):
         receiving.save_receipt(db, admin, key, 'HISTORICA', '2026-03-04', [('ART','LT','2')], receipt, 1,
                                intervention='Guia do operador conferida')
         for _ in range(2):
-            receiving.confirm_receipt(db, admin, receipt, 2, intervention='Receção histórica conferida')
+            confirm_reviewed_receipt(db, admin, receipt, 2, intervention='Receção histórica conferida')
         assert db.get(Receipt, receipt).created_by == operator
         assert db.get(Receipt, receipt).receiver == "admin"
         assert db.scalar(select(ReceiptLine.quantidade).where(ReceiptLine.receipt_id==receipt)) == 2
@@ -165,7 +166,7 @@ def test_reviewed_pdf_preserves_proven_legacy_putaway_types(restricted_web):
     admin, operator = users['admin'][0], users['operador'][0]
     with Session(engine) as db:
         receipt = receiving.save_receipt(db, admin, token_hex(16), 'TIPOS', '2026-03-04', [('ART','L','3')])
-        receiving.confirm_receipt(db, admin, receipt, 1)
+        confirm_reviewed_receipt(db, admin, receipt, 1)
         line = db.scalar(select(ReceiptLine).where(ReceiptLine.receipt_id==receipt))
         put(db, operator, line)
         put(db, operator, line, stacked=True)
@@ -189,8 +190,8 @@ def test_receipt_confirmation_and_edits_reject_a_different_administrator(restric
         receipt = receiving.save_receipt(db, admin, key, 'ALHEIA', '2026-03-04', [('ART','LT','1')])
         line = db.scalar(select(ReceiptLine.id).where(ReceiptLine.receipt_id==receipt))
         for action in (
-            lambda: receiving.confirm_receipt(db, other, receipt, 1),
-            lambda: receiving.confirm_receipt(db, other, receipt, 1, {line:pending}, intervention='Tentativa'),
+            lambda: confirm_reviewed_receipt(db, other, receipt, 1),
+            lambda: confirm_reviewed_receipt(db, other, receipt, 1, {line:pending}, intervention='Tentativa'),
             lambda: receiving.save_receipt(db, other, key, 'ALHEIA', '2026-03-04', [('ART','LT','2')],
                                            receipt, 1, intervention='Tentativa'),
         ):
@@ -270,54 +271,73 @@ def test_preview_preserves_choices_and_refuses_a_stale_http_confirmation(restric
 def test_resolution_is_proven_idempotent_and_restored_with_remaining_hold(restricted_web, pg_databases, tmp_path):
     from conftest import BACKUP_PASSWORD
     from iberbag import backup, transfer
-    from iberbag.database import ReceiptOccurrenceResolution
+    from iberbag.database import ReceiptOccurrenceProof
     from sqlalchemy.exc import DBAPIError
     from test_transfer import docker_client
 
     _, owner, engine, _, users, _ = restricted_web
     admin, operator = users['admin'][0], users['operador'][0]
-    occurrence_ids, receipts, stocks = [], [], []
     with Session(engine) as db:
-        for i in range(2):
-            receipt, (line,) = receive(db, admin, code=f'RECONCILIAR-{i}')
-            stock = put(db, operator, line, units=3)
-            order = dispatching.save_preparation(db, admin, token_hex(16), f'Saída {i}', [('L1','1')])
-            dispatching.review_preparation(db, admin, order, 1)
-            dispatching.confirm_preparation(db, admin, order)
-            # Finish previous physical collection before creating the next occurrence.
-            inventorying.close_preparation(db, admin, order, 'Palete conferida e recolhida')
-            occurrence_ids.append(change(db, admin, receipt, line, stock_id=stock))
-            receipts.append(receipt)
-            stocks.append(stock)
+        safe, (safe_line,) = receive(db, admin, code='RECONCILIAR-0')
+        safe_stock = put(db, operator, safe_line, units=3)
+        blocked, (blocked_line,) = receive(db, admin, [('OUTRO','L3','3')], code='RECONCILIAR-1')
+        blocked_stock = put(db, operator, blocked_line, units=3)
+        order = dispatching.save_preparation(db, admin, token_hex(16), 'Saída', [('L3','1')])
+        dispatching.review_preparation(db, admin, order, 1)
+        dispatching.confirm_preparation(db, admin, order)
+        inventorying.close_preparation(db, admin, order, 'Palete conferida e recolhida')
+        blocked_occurrence = change(db, admin, blocked, blocked_line, stock_id=blocked_stock)
+
+    def verify_floor(units, extra=()):
+        inv, places = inventory(engine, operator)
+        count(engine, operator, places['Chão'], [('ORIGINAL','L1','RECONCILIAR-0',str(units)),
+                                                ('OUTRO','L3','RECONCILIAR-1','2'), *extra])
+        submit(engine, operator, inv)
+        approve(engine, admin, inv)
+        return inv
+
+    verify_floor(4)  # Proven mixed origin creates a stock-specific occurrence.
+    with Session(engine) as db:
+        safe_line = db.scalar(select(ReceiptLine).where(ReceiptLine.receipt_id==safe))
+        occurrence = change(db, admin, safe, safe_line, stock_id=safe_stock)
         with pytest.raises(receiving.ReceivingError, match='inventário aprovado'):
-            revisions.resolve_occurrence(db, admin, receipts[0], occurrence_ids[0], 999, 'Documento fictício')
+            revisions.resolve_occurrence(db, admin, safe, occurrence, 999, 'Documento fictício')
         with pytest.raises(receiving.ReceivingError) as denied:
-            revisions.resolve_occurrence(db, operator, receipts[0], occurrence_ids[0], 999, 'Documento fictício')
+            revisions.resolve_occurrence(db, operator, safe, occurrence, 999, 'Documento fictício')
         assert denied.value.status == 403
-    inv, places = inventory(engine, operator)
-    count(engine, operator, places['Chão'], [('ORIGINAL','L1',f'RECONCILIAR-{i}','2') for i in range(2)])
-    submit(engine, operator, inv)
-    approve(engine, admin, inv)
+    inv = verify_floor(4)
     with Session(engine) as db:
-        args = (db, admin, receipts[0], occurrence_ids[0], inv, 'Guia e etiquetas conferidas documental e fisicamente')
+        _, (other,) = receive(db, admin, [('TERCEIRO','L4','1')], code='OUTRA')
+        put(db, operator, other)
+        with pytest.raises(receiving.ReceivingError, match='movimentos após'):
+            revisions.resolve_occurrence(db, admin, safe, occurrence, inv, 'Guia e etiqueta conferidas')
+        with pytest.raises(receiving.ReceivingError, match='prova específica'):
+            revisions.resolve_occurrence(db, admin, blocked, blocked_occurrence, inv, 'Guia e etiqueta conferidas')
+    inv = verify_floor(4, [('TERCEIRO','L4','OUTRA','1')])
+    with Session(engine) as db:
+        args = (db, admin, safe, occurrence, inv, 'Guia e etiquetas conferidas documental e fisicamente')
         resolution = revisions.resolve_occurrence(*args)
         assert revisions.resolve_occurrence(*args) == resolution
-        assert dispatching.availability(db, 'ORIGINAL','L1')['total'] == 2
+        assert dispatching.availability(db, 'ORIGINAL','L1')['total'] == 4
         with pytest.raises(receiving.ReceivingError, match='reconciliar'):
-            revisions.require_stock_clear(db, stocks[1])
+            revisions.require_stock_clear(db, blocked_stock)
     with engine.begin() as conn, pytest.raises(DBAPIError):
-        conn.execute(ReceiptOccurrenceResolution.__table__.delete())
+        conn.execute(ReceiptOccurrenceProof.__table__.delete())
     folder = tmp_path / 'reconciliacao'
     original = backup.backup(owner, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
     target = pg_databases(restricted=True)
     assert backup.restore(target, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
     with target.connect() as conn:
-        assert transfer.inventory(transfer.read_data(conn)) == original['inventory']
+        restored = transfer.read_data(conn)
+        assert transfer.inventory(restored) == original['inventory']
+        restored['receipt_occurrence_proofs'][0]['quantity'] += 1
+        with pytest.raises(ValueError,match='Prova específica divergente'):
+            revisions.validate_snapshot(restored)
     with Session(target) as db:
-        assert db.get(ReceiptOccurrenceResolution, resolution).occurrence_id == occurrence_ids[0]
-        revisions.require_stock_clear(db, stocks[0])
+        assert db.get(ReceiptOccurrenceProof, resolution).occurrence_id == occurrence
+        revisions.require_stock_clear(db, safe_stock)
         with pytest.raises(receiving.ReceivingError, match='reconciliar'):
-            revisions.require_stock_clear(db, stocks[1])
+            revisions.require_stock_clear(db, blocked_stock)
 
 
 def test_revision_allocation_is_idempotent_under_concurrent_runtime_retries(restricted_web, monkeypatch):
@@ -414,7 +434,7 @@ def test_migration_0028_reapplies_least_privilege_and_existing_holds(pg_database
             sql.Identifier(role), sql.Literal(password)).as_string())
     runtime = create_engine(owner.url.set(username=role, password=password))
     try:
-        assert apply_upgrade(owner, folder)['revision'] == 'ddn_0029'
+        assert apply_upgrade(owner, folder)['revision'] == 'ddn_0030'
         with owner.begin() as conn:
             assert transfer.archive_inventory(conn, original['inventory']) == original['inventory']
             grant_runtime(conn, role, True)

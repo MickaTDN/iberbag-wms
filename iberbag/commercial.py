@@ -274,7 +274,8 @@ def allocations(db,receipt_id=None):
 def allocate_incoming(db,actor,receipt,choices=None, *, preview_digest=None):
     """Called inside reception confirmation, before commit; never creates Stock rows."""
     plan = incoming_plan(db,receipt.id,choices,preview=False)
-    if preview_digest is not None and preview_digest != reviewed_plan_digest(plan):
+    from .receiving import office_only
+    if (office_only(db) or preview_digest is not None) and preview_digest != reviewed_plan_digest(plan):
         raise ReceivingError('A atribuição mudou desde a pré-visualização. Reabrir e rever a entrada.')
     save_allocations(db, actor, receipt, plan)
     archive_receipt(db,receipt)

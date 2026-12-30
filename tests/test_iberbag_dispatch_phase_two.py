@@ -251,3 +251,35 @@ def test_mercadona_excel_revises_same_draft_then_archives_single_document(restri
         assert 'S/ Stock' in report and 'Total pedido: 5' in report
     with Session(runtime) as db:
         assert len(db.scalars(select(DispatchOrder)).all())==1
+
+
+def test_uncollected_dispatch_can_only_be_compensated_with_physical_inventory(restricted_web):
+    from iberbag.database import PreparationCompensation
+    from test_etapa6 import approve, count, inventory, submit
+
+    _,owner,runtime,_,users,_=restricted_web
+    admin,operator=users['admin'][0],users['operador'][0]
+    activate(owner,admin,'A101')
+    with Session(runtime) as db:
+        _,(line,)=receive(db,admin,[('ART','L1','1')])
+        stock=put(db,operator,line,'A101')
+        order=draft(db,admin,[('L1','1','')])
+        confirm(db,admin,order)
+        source_pdf=db.get(DispatchDocument,order).pdf
+        with pytest.raises(receiving.ReceivingError,match='compensação'):
+            dispatching.cancel_order(db,admin,order,'Prova insuficiente')
+        assert db.get(Stock,stock).quantidade==0
+        assert physical_locations.common_state(db,'A101')['state']=='awaiting_collection'
+    checked,scopes=inventory(runtime,operator,locations=('A101',))
+    count(runtime,operator,scopes['A101'],[('ART','L1','ENTRADA-FICT','1')])
+    submit(runtime,operator,checked)
+    approve(runtime,admin,checked,order)
+    approve(runtime,admin,checked,order)
+    with Session(runtime) as db:
+        assert db.get(Stock,stock).quantidade==1
+        assert db.get(PreparationCompensation,order).inventory_id==checked
+        assert db.get(DispatchDocument,order).pdf==source_pdf
+        assert physical_locations.common_state(db,'A101')['state']=='occupied'
+        pick=dispatching.picks(db,order)[0]
+        with pytest.raises(receiving.ReceivingError,match='não aceita novas recolhas'):
+            loading.collect_pick(db,operator,order,pick.id,'A palete ficou no armazém')

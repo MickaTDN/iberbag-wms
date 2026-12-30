@@ -1,5 +1,6 @@
 """Bound POST bodies before routing/dependencies can open a database transaction."""
 import asyncio
+import re
 from starlette.responses import JSONResponse
 
 MAX_POST_BYTES = 65536  # Existing operational forms; admin forms retain 8192.
@@ -14,6 +15,8 @@ class BoundedPostBody:
         if scope['type'] != 'http' or scope['method'] != 'POST':
             return await self.app(scope, receive, send)
         limit = 20*1024*1024+16384 if scope.get('path') in ('/valmet/imports/upload','/nkt/receivings/upload','/cosmopak/receptions/upload','/cosmopak/opening-stock/preview','/cosmopak/opening-stock/register','/cosmopak/packings/upload','/dispatches/mercadona/import') and self.limit == MAX_POST_BYTES else self.limit
+        if self.limit == MAX_POST_BYTES and re.fullmatch(r'/dispatches/[0-9]+/mercadona/review-excel', scope.get('path','')):
+            limit = 20 * 1024 * 1024 + 16384
         if scope.get('path') in ('/alcobre/entries/upload','/alcobre/dispatches/upload') and self.limit == MAX_POST_BYTES: limit=5*1024*1024+16384
         lengths = [v for k, v in scope['headers'] if k.lower() == b'content-length']
         async def refuse(status, detail):

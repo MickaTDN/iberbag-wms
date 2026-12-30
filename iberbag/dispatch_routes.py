@@ -11,7 +11,7 @@ from .receiving import office_only
 from .receiving_routes import receiving_form, form_actor, failure, integer
 from .database import DispatchOrder, DispatchDocument, PreparationCompletion, PreparationCompensation, Stock
 from . import dispatching as service
-from . import commercial
+from . import commercial, dispatch_numbering, iberbag_loading
 from .database import MercadonaDestination, CommercialPreparation, DispatchLine
 
 router = APIRouter()
@@ -118,6 +118,54 @@ def import_mercadona(request: Request, data: dict = Depends(upload_form), db: Se
         channel='mercadona', destinations=destinations(db), form_error=error), status=400 if error else 200)
 
 
+async def mercadona_revision_form(request: Request):
+    from .valmet_import_upload import parse_upload
+    return await parse_upload(request,extra_fields=('version',))
+
+
+@router.post('/dispatches/{ident}/mercadona/review-excel')
+def review_mercadona_excel(ident: int, request: Request,
+                           data: dict=Depends(mercadona_revision_form), db: Session=Depends(database)):
+    from .mercadona_excel import read_table
+
+    user,sess=form_actor(request,db,data,administrative=True)
+    order=visible(db,ident,user)
+    info=commercial.context(db,ident)
+    if not iberbag_loading.available(db) or not info or info.channel!='mercadona' or order.created_by!=user.id:
+        raise HTTPException(403,'A revisão Excel é reservada ao autor do rascunho Mercadona Iberbag.')
+    try:
+        if order.status!='draft' or order.version!=integer(data.get('version')) or order.request_key!=data.get('request_key'):
+            raise service.DispatchError('O rascunho mudou. Reabrir antes de rever o Excel.')
+        existing={}
+        for line in service.lines(db,ident):
+            key=line.lote,line.destination
+            if key in existing or not line.lote:
+                raise service.DispatchError('Existem linhas cuja identidade ou tipo requer revisão manual.')
+            existing[key]=line
+        replacements={}
+        for lot,quantity,destination in read_table(data['excel']):
+            key=lot,destination
+            if key in replacements:
+                raise service.DispatchError('Agrupar as linhas repetidas no Excel antes da revisão.')
+            previous=existing.get(key)
+            replacements[key]=SimpleNamespace(lote=lot,quantidade=int(quantity),destination=destination,
+                                               stacked=bool(previous and previous.stacked))
+        changes=[]
+        for key in sorted(existing.keys()|replacements.keys()):
+            old=existing[key].quantidade if key in existing else 0
+            new=replacements[key].quantidade if key in replacements else 0
+            if old!=new:
+                changes.append((*key,old,new))
+    except service.DispatchError as error:
+        return failure(request,user,sess,error)
+    except ValueError as error:
+        return failure(request,user,sess,service.DispatchError(str(error),400))
+    return render(request,'dispatch_form.html',context(request,user,sess,order=order,
+        lines=list(replacements.values()), request_key=order.request_key, lot_options=lot_options(db),
+        commercial=info,channel='mercadona',destinations=destinations(db),excel_changes=changes,
+        mercadona_draft_revision=True))
+
+
 @router.get('/dispatches/{ident}/edit')
 def edit(ident: int, request: Request, db: Session = Depends(database)):
     user, sess = identity(request, db)
@@ -127,7 +175,29 @@ def edit(ident: int, request: Request, db: Session = Depends(database)):
     if not order.office: raise HTTPException(409,'Pedido legado: cancelar administrativamente e recriar uma preparação por lote.')
     if order.status != 'draft' or order.created_by != user.id: raise HTTPException(403)
     return render(request, 'dispatch_form.html', context(request, user, sess, order=order,
-        lines=service.lines(db, ident), request_key=order.request_key,lot_options=lot_options(db),commercial=commercial.context(db,ident),channel=commercial.context(db,ident).channel if commercial.context(db,ident) else 'normal',destinations=destinations(db)))
+        lines=service.lines(db, ident), request_key=order.request_key,lot_options=lot_options(db),commercial=commercial.context(db,ident),mercadona_draft_revision=iberbag_loading.available(db), channel=commercial.context(db,ident).channel if commercial.context(db,ident) else 'normal',destinations=destinations(db)))
+
+
+@router.get('/dispatches/numbering')
+def dispatch_sequence(request: Request, db: Session=Depends(database)):
+    from .database import IberbagDispatchSeed, now_utc
+    user,sess=identity(request,db)
+    if not user:
+        return redirect('/login')
+    if user.role!='admin' or not iberbag_loading.available(db):
+        raise HTTPException(403,'A numeração é configuração do escritório Iberbag/Ovar.')
+    seeds=db.scalars(select(IberbagDispatchSeed).order_by(IberbagDispatchSeed.year.desc())).all()
+    return render(request,'dispatch_numbering.html',context(request,user,sess,seeds=seeds,year=now_utc().year))
+
+
+@router.post('/dispatches/numbering')
+def initialize_dispatch_sequence(request: Request,data: dict=Depends(receiving_form),db: Session=Depends(database)):
+    user,sess=form_actor(request,db,data,require_admin=True)
+    try:
+        dispatch_numbering.initialize(db,user.id,integer(data.get('year')),integer(data.get('first_number')),data.get('reason'))
+        return redirect('/dispatches/numbering')
+    except service.DispatchError as error:
+        return failure(request,user,sess,error)
 
 
 @router.get('/dispatches/{ident}')
@@ -140,10 +210,18 @@ def detail(ident: int, request: Request, db: Session = Depends(database)):
 def render_detail(request, db, user, sess, ident, error=None):
     order = visible(db, ident, user)
     lines = service.lines(db, ident)
+    plan = service.picks(db,ident)
+    loading = iberbag_loading.state(db,ident)
+    from .inventorying import clock
+    incidents=iberbag_loading.open_incidents(db,plan) if loading else []
+    positions={pick.id:clock(db,pick.local) for pick in plan} if incidents and user.role=='admin' else {}
     return render(request, 'office_detail.html' if order.office else 'dispatch_detail.html', context(request, user, sess, order=order, lines=lines,
         commercial=commercial.context(db,ident),prepared={l.id:commercial.line_prepared(db,l.id) for l in lines},
         incident_key=secrets.token_hex(16), document=db.get(DispatchDocument,order.id), completion=db.get(PreparationCompletion,order.id), compensation=db.get(PreparationCompensation,order.id),
-        picks=service.picks(db, ident), by_line={l.id: l for l in lines},
+        picks=plan, loading=loading, loading_incidents=incidents, proof_clocks=positions, numbering_available=iberbag_loading.available(db), loading_key=secrets.token_hex(16),
+        collected=iberbag_loading.collections(db,plan) if loading else {},
+        preparation_digest=service.preparation_digest(db,order) if iberbag_loading.available(db) else None,
+        by_line={l.id: l for l in lines},
         available={l.id: service.availability(db, l.artigo, l.lote, l.stacked) for l in lines},
         form_error=str(error) if error else None), status=error.status if error else 200)
 
@@ -173,7 +251,7 @@ def confirm(ident: int, request: Request, data: dict = Depends(receiving_form), 
         order = visible(db,ident,user)
         if not order.office: raise HTTPException(409,'Pedido legado: resolver/cancelar administrativamente; não retomar recolha antiga.')
         method = service.confirm_preparation
-        method(db, user.id, ident)
+        method(db, user.id, ident, preview_digest=data.get('preview_digest'))
         return redirect(f'/dispatches/{ident}')
     except service.DispatchError as error: return render_detail(request, db, user, sess, ident, error)
 
@@ -205,3 +283,46 @@ def archive_legacy(ident:int,request:Request,data:dict=Depends(receiving_form),d
         service.archive_legacy_document(db,user.id,ident)
         return redirect(f'/dispatches/{ident}')
     except service.DispatchError as error:return failure(request,user,sess,error)
+
+
+@router.post('/dispatches/{ident}/picks/{pick_id}/collect')
+def collect_pick(ident: int, pick_id: int, request: Request,
+                 data: dict=Depends(receiving_form), db: Session=Depends(database)):
+    user, sess = form_actor(request,db,data)
+    try:
+        if data.get('physically_collected')!='1':
+            raise service.DispatchError('Confirmar a recolha física integral do grupo.',400)
+        iberbag_loading.collect_pick(db,user.id,ident,pick_id,data.get('reason'))
+        return redirect(f'/dispatches/{ident}')
+    except service.DispatchError as error:
+        return render_detail(request,db,user,sess,ident,error)
+
+
+@router.post('/dispatches/{ident}/loading')
+def loading(ident: int, request: Request, data: dict=Depends(receiving_form), db: Session=Depends(database)):
+    kind=data.get('kind')
+    user, sess = form_actor(request,db,data,require_admin=kind=='reopened')
+    try:
+        iberbag_loading.loading_action(db,user.id,ident,integer(data.get('version')),data.get('request_key'),
+            kind,data.get('reason'),physical=data.get('truck_present' if kind=='reopened' else 'truck_ready')=='1')
+        return redirect(f'/dispatches/{ident}')
+    except service.DispatchError as error:
+        return render_detail(request,db,user,sess,ident,error)
+
+
+
+
+@router.post('/dispatches/{ident}/incidents/{incident_id}/verify')
+def verify_dispatch_incident(ident: int, incident_id: int, request: Request,
+                             data: dict=Depends(receiving_form), db: Session=Depends(database)):
+    user,sess=form_actor(request,db,data,require_admin=True)
+    try:
+        if data.get('physically_verified')!='1' or data.get('stacked') not in ('0','1'):
+            raise service.DispatchError('Confirmar a presença física do grupo e indicar o tipo.',400)
+        observed = (data.get('article'), data.get('lot'), data.get('load'), data.get('location'),
+                    data.get('stacked')=='1', integer(data.get('quantity')))
+        iberbag_loading.verify_pick_incident(db,user.id,ident,incident_id,integer(data.get('position_clock')),
+                                            observed,data.get('reason'))
+        return redirect(f'/dispatches/{ident}')
+    except service.DispatchError as error:
+        return render_detail(request,db,user,sess,ident,error)

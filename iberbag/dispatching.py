@@ -20,9 +20,10 @@ def picks(db, order_id):
 
 def availability(db, artigo, lote, stacked=False):
     from .receipt_corrections import eligible_stock
+    from .iberbag_loading import pick_stock_clear
 
     total = db.scalar(select(func.coalesce(func.sum(Stock.quantidade), 0)).where(
-        Stock.artigo == artigo, Stock.lote == lote, Stock.quantidade > 0, Stock.stacked == stacked, eligible_stock(db)))
+        Stock.artigo == artigo, Stock.lote == lote, Stock.quantidade > 0, Stock.stacked == stacked, eligible_stock(db), pick_stock_clear(db)))
     reserved = db.scalar(select(func.coalesce(func.sum(DispatchPick.quantidade), 0)).join(
         DispatchLine).join(DispatchOrder).join(Stock, Stock.id == DispatchPick.stock_id).where(
         DispatchLine.artigo == artigo, DispatchLine.lote == lote, DispatchLine.stacked == stacked,
@@ -82,8 +83,9 @@ def fifo(db, line, allow_shortage=False, consumed=None):
     if article is not None and article != line.artigo:
         raise DispatchError('Artigo/lote contraditório. Exige reconciliação administrativa.')
     from .receipt_corrections import eligible_stock
+    from .iberbag_loading import pick_stock_clear
     rows = db.execute(select(Stock, Carga).outerjoin(Carga, Carga.codigo == Stock.carga).where(
-        Stock.artigo == line.artigo, Stock.lote == line.lote, Stock.stacked == line.stacked, Stock.quantidade > 0, eligible_stock(db)).order_by(
+        Stock.artigo == line.artigo, Stock.lote == line.lote, Stock.stacked == line.stacked, Stock.quantidade > 0, eligible_stock(db), pick_stock_clear(db)).order_by(
         Carga.entrada, Carga.id, Stock.id).with_for_update(of=Stock)).all()
     unknown = [stock.carga for stock, carga in rows if carga is None or carga.entrada is None]
     if unknown:
@@ -256,8 +258,18 @@ def review_preparation(db, actor, order_id, version, *, typed_selection=False):
     return order.id
 
 
+def preparation_digest(db, order):
+    """Bind the document to a particular review, including repeat reviews of the same draft."""
+    if not order.reviewed_at:
+        return None
+    reviewed = [(pick.line_id,pick.stock_id,pick.carga,pick.local,pick.entrada.isoformat(),pick.quantidade)
+                for pick in picks(db, order.id)]
+    payload = (order.id,order.version,order.payload_hash,order.reviewed_at.isoformat(),reviewed)
+    return hashlib.sha256(json.dumps(payload,ensure_ascii=False).encode()).hexdigest()
+
+
 @operation(administrative=True)
-def confirm_preparation(db, actor, order_id):
+def confirm_preparation(db, actor, order_id, *, preview_digest=None):
     from .lots import resolve
     from .database import DispatchDocument
     from .inventorying import clock
@@ -269,6 +281,13 @@ def confirm_preparation(db, actor, order_id):
     from .commercial import context
     commercial=context(db,order_id)
     from .stacked import enabled
+    from . import iberbag_loading
+    phase_two = bool(commercial) and iberbag_loading.available(db)
+    if phase_two:
+        if commercial.loading_date is None:
+            raise DispatchError('Confirmar a data de carregamento no rascunho.')
+        if preview_digest != preparation_digest(db,order):
+            raise DispatchError('A confirmação exige a pré-visualização atual da preparação.')
     allow_shortage = bool(commercial) and (enabled(db) or not order.typed_selection)
     plan = picks(db, order_id)
     if not plan and not allow_shortage: raise DispatchError('Lista FIFO vazia.')
@@ -287,8 +306,13 @@ def confirm_preparation(db, actor, order_id):
         recorded=[(p.stock_id,p.carga,p.local,p.entrada,p.quantidade) for p in plan if p.line_id==line.id]
         if expected != recorded:
             raise DispatchError('Stock/FIFO mudou desde a revisão. Atualizar e rever novamente, sem desconto.')
+    stamp = now_utc()
+    if phase_two:
+        from .dispatch_numbering import issue
+        order.customer_reference = order.reference
+        order.reference = issue(db,actor,order,stamp)
     for pick in plan: db.get(Stock,pick.stock_id).quantidade -= pick.quantidade
-    order.status, order.confirmed_by, order.confirmed_at = 'confirmed', actor.username, now_utc()
+    order.status, order.confirmed_by, order.confirmed_at = 'confirmed', actor.username, stamp
     # Compatibility fields describe the office validation, not a warehouse collection.
     order.checked_by, order.checked_at = actor.username, order.confirmed_at
     db.flush()
@@ -309,6 +333,8 @@ def confirm_preparation(db, actor, order_id):
         pdf=render_pdf(order,rows)
     versions={p.local:clock(db,p.local) for p in plan}
     db.add(DispatchDocument(order_id=order.id,pdf=pdf,sha256=hashlib.sha256(pdf).hexdigest(),stock_versions=json.dumps(versions)))
+    if phase_two:
+        iberbag_loading.record_confirmation(db,actor,order)
     db.add(Audit(username=actor.username,action='CONFIRMAR_PREPARACAO',details=f'Preparação {order.id}; stock descontado; PDF arquivado.'))
     return order.id
 

@@ -1,4 +1,7 @@
 from conftest import BACKUP_PASSWORD, login_data
+from datetime import date
+from conftest import confirm_reviewed_preparation
+
 from conftest import confirm_reviewed_receipt
 """Phase 1: synthetic owners/warehouses, real PostgreSQL, existing operations."""
 import secrets
@@ -43,9 +46,9 @@ def receive(engine, actor, scope=1, article='ART', lot='LOT', qty=5, code='CARGA
 
 def prepare(engine,actor,scope,qty=2):
     with scoped(engine,scope) as db:
-        ident=commercial.save_preparation(db,actor,secrets.token_hex(16),'TESTE','DESTINATÁRIO FICTÍCIO','normal',[('LOT',str(qty),'')])
+        ident=commercial.save_preparation(db,actor,secrets.token_hex(16),'TESTE','DESTINATÁRIO FICTÍCIO','normal',[('LOT',str(qty),'')],loading_date=date(2027,3,4))
         dispatching.review_preparation(db,actor,ident,1)
-        dispatching.confirm_preparation(db,actor,ident)
+        confirm_reviewed_preparation(db,actor,ident)
         return ident
 
 
@@ -168,7 +171,7 @@ def test_duplicate_request_keys_and_concurrent_preparations_stay_scoped(warehous
         orders=list(pool.map(lambda ctx:prepare(engine,actor,ctx),[1,other]))
     for ctx,order in zip((1,other),orders):
         with scoped(engine,ctx) as db:
-            dispatching.confirm_preparation(db,actor,order)
+            confirm_reviewed_preparation(db,actor,order)
             assert db.scalar(select(func.sum(Stock.quantidade)))==3
 
 

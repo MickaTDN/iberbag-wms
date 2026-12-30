@@ -40,7 +40,7 @@ def test_owner_year_warehouse_numbering_and_history(warehouse):
 
 
 def test_concurrent_numbering_retry_and_rollback(warehouse,monkeypatch):
-    engine, accounts = warehouse; actor = accounts['operador'][0]
+    engine, accounts = warehouse; actor = accounts['admin'][0]
     with ThreadPoolExecutor(max_workers=4) as pool:
         codes = list(pool.map(lambda _: entry(engine, actor), range(4)))
     assert set(codes) == {'27-001','27-002','27-003','27-004'}
@@ -50,7 +50,7 @@ def test_concurrent_numbering_retry_and_rollback(warehouse,monkeypatch):
         assert db.scalar(select(func.count()).select_from(LoadNumber)) == 4
         from iberbag import commercial
         original=commercial.allocate_incoming
-        def fail(*args):raise RuntimeError('Fictitious failure after allocation')
+        def fail(*args, **kwargs):raise RuntimeError('Fictitious failure after allocation')
         monkeypatch.setattr(commercial,'allocate_incoming',fail)
         with pytest.raises(RuntimeError):confirm_reviewed_receipt(db,actor,ident,1)
         assert db.scalar(select(func.count()).select_from(LoadNumber)) == 4

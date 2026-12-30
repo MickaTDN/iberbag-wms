@@ -1,5 +1,7 @@
 from legacy_catalogue import seed_legacy_catalogue
 from conftest import BACKUP_PASSWORD
+from conftest import confirm_reviewed_preparation
+
 from conftest import confirm_reviewed_receipt
 from conftest import login_data
 """Etapa 7: exclusively synthetic PostgreSQL warehouse/accounting scenarios."""
@@ -31,13 +33,13 @@ from test_etapa6 import inventory,count,submit,approve
 
 def preparation(engine,actor,qty=10,customer='CLIENTE FICTÍCIO',rows=None,review=True,channel='normal',loading_date=None):
     with Session(engine) as db:
-        ident=biz.save_preparation(db,actor,secrets.token_hex(16),'ENCOMENDA FICTÍCIA',customer,channel,rows or [('L',str(qty),'')],loading_date=loading_date)
+        ident=biz.save_preparation(db,actor,secrets.token_hex(16),'ENCOMENDA FICTÍCIA',customer,channel,rows or [('L',str(qty),'')],loading_date=loading_date or date(2027,3,4))
         if review:dispatch.review_preparation(db,actor,ident,1)
         return ident
 
 
 def confirm(engine,actor,ident):
-    with Session(engine) as db:return dispatch.confirm_preparation(db,actor,ident)
+    with Session(engine) as db:return confirm_reviewed_preparation(db,actor,ident)
 
 
 def incoming(engine,actor,qty,code=None,do_confirm=True):
@@ -249,7 +251,7 @@ def test_competing_preparations_and_receipt_are_serializable(warehouse):
         barrier.wait(timeout=5)
         try:
             with Session(engine) as db:
-                return dispatch.confirm_preparation(db,actor,ident) if action=='out' else confirm_concurrent_receipt(db,actor,ident)
+                return confirm_reviewed_preparation(db,actor,ident) if action=='out' else confirm_concurrent_receipt(db,actor,ident)
         except receipt.ReceivingError:return None
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures=[pool.submit(run,action,ident) for action,ident in [('out',first),('out',second),('in',receipt_id)]]
@@ -427,7 +429,7 @@ def test_cancel_draft_creates_neither_pending_nor_debit_and_has_audit(warehouse)
     ident=preparation(engine,actor,3)
     with Session(engine) as db:
         dispatch.cancel_order(db,actor,ident,'Encomenda fictícia retirada')
-        with pytest.raises(receipt.ReceivingError):dispatch.confirm_preparation(db,actor,ident)
+        with pytest.raises(receipt.ReceivingError):confirm_reviewed_preparation(db,actor,ident)
         assert db.get(Stock,stock).quantidade==1 and db.scalar(select(func.count()).select_from(CustomerPending))==0
         assert db.scalar(select(Audit.id).where(Audit.action=='CANCELAR_PEDIDO')) is not None
 
@@ -556,7 +558,7 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
     backup.backup(engine, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
     restored = pg_databases(restricted=True)
     assert backup.restore(restored, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
-    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0030'
+    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0031'
     with Session(engine) as db:
         assert db.get(DispatchOrder, ident).reference == 'RASCUNHO CLEVO'
         commercial = db.get(CommercialPreparation, ident)
@@ -668,7 +670,7 @@ def test_article_only_pending_matches_receipt_without_existing_stock(restricted_
                     db, admin, secrets.token_hex(16), f'ARTICLE-{i}', 'FICTÍCIO', 'normal',
                     [('', '2', '', '0', article)], review=True,
                 )
-            dispatch.confirm_preparation(db, admin, ident)
+            confirm_reviewed_preparation(db, admin, ident)
             orders.append(ident)
         assert db.scalar(select(Stock.quantidade).where(Stock.lote == 'KNOWN')) == original_stock
         assert db.scalar(select(func.count()).select_from(DispatchPick)) == 0

@@ -14,6 +14,9 @@ def original_date(db, carga):
 def source_stock(db, stock_id, qty):
     from .receipt_corrections import require_stock_clear
     require_stock_clear(db, stock_id)
+    from .iberbag_loading import pick_stock_clear
+    if db.scalar(select(Stock.id).where(Stock.id==stock_id, ~pick_stock_clear(db))):
+        raise TransferError('O grupo está bloqueado por divergência de recolha.')
     stock = db.scalar(select(Stock).where(Stock.id == stock_id).with_for_update())
     if stock is None or stock.quantidade < qty:
         raise TransferError('Stock insuficiente na origem. Atualiza a consulta e revê a transferência.')

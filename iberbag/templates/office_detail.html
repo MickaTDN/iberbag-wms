@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block crumb %}Saídas / Preparação #{{ order.id }}{% endblock %}
 {% block content %}<h1>Preparação #{{ order.id }} · {{ order.reference }}</h1>
+{% if numbering_available and user.role=='admin' %}<p><a href="/dispatches/numbering">Configurar numeração anual</a></p>{% endif %}
 {% if form_error %}<p role="alert" class="alert error">{{ form_error }}</p>{% endif %}
 {% if commercial %}<p>{{ commercial.customer }}{% if commercial.carrier %} · {{ commercial.carrier }}{% endif %}{% if commercial.loading_date %} · {{ commercial.loading_date.strftime('%d/%m/%Y') }}{% endif %} · <a href="/pending">Pendentes</a></p>{% endif %}
 <p>Estado: {{ {'draft':'Rascunho','confirmed':'Confirmada — stock descontado','cancelled':'Cancelada'}.get(order.status,order.status) }}</p>
@@ -16,10 +17,63 @@
 </section>
 {% if can_office_write and order.status == 'draft' and order.created_by == user.id %}<p><a href="/dispatches/{{ order.id }}/edit">Corrigir lotes/quantidades</a></p><form method="post" action="/dispatches/{{ order.id }}/review"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><input type="hidden" name="version" value="{{ order.version }}"><button class="btn" type="submit">Rever seleção automática FIFO</button></form>{% endif %}
 {% if picks %}<h2>Seleção FIFO {{ 'confirmada' if order.status=='confirmed' else 'para revisão' }}</h2><table><thead><tr><th>Lote / artigo</th><th>Carga</th><th>Localização</th><th>Paletes</th></tr></thead><tbody>{% for pick in picks %}<tr><td>{{ by_line[pick.line_id].lote }} · {{ "SOBREPOSTAS — 2 PALETES FÍSICAS, RETIRAR JUNTAS" if by_line[pick.line_id].stacked else "Normais" }} / {{ by_line[pick.line_id].artigo }}</td><td>{{ pick.carga }}</td><td>{{ pick.local }}</td><td>{{ pick.quantidade }}</td></tr>{% endfor %}</tbody></table>{% endif %}
-{% if can_office_write and order.status=='draft' and order.reviewed_at and order.created_by==user.id %}<div class="alert warning">A confirmação desconta a seleção FIFO, regista as faltas e arquiva o PDF.</div><form method="post" action="/dispatches/{{ order.id }}/confirm"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><button class="btn" type="submit">Confirmar preparação e descontar stock</button></form>{% endif %}
+{% if can_office_write and order.status=='draft' and order.reviewed_at and order.created_by==user.id %}<div class="alert warning">A confirmação desconta a seleção FIFO, regista as faltas e arquiva o PDF.</div><form method="post" action="/dispatches/{{ order.id }}/confirm"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}">{% if preparation_digest %}<input type="hidden" name="preview_digest" value="{{ preparation_digest }}">{% endif %}<button class="btn" type="submit">Confirmar preparação e descontar stock</button></form>{% endif %}
 {% if document %}<p><a class="btn" href="/dispatches/{{ order.id }}/document.pdf" target="_blank" rel="noopener">Abrir / imprimir PDF A4 arquivado</a></p><p>Confirmou {{ order.confirmed_by }} em {{ order.confirmed_at|pt_datetime }}. Reimprimir não altera a seleção nem volta a descontar stock.</p>
 {% if picks %}<h2>Comunicar falta após impressão</h2><form method="post" action="/inventory/incidents"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><input type="hidden" name="request_key" value="{{ incident_key }}"><label>Grupo impresso <select name="pick_id">{% for pick in picks %}<option value="{{ pick.id }}">{{ by_line[pick.line_id].lote }} · {{ "SOBREPOSTAS — 2 PALETES FÍSICAS, RETIRAR JUNTAS" if by_line[pick.line_id].stacked else "Normais" }} / {{ pick.carga }} / {{ pick.local }} / {{ pick.quantidade }} palete(s)</option>{% endfor %}</select></label><label>Paletes em falta <input name="quantidade" type="number" min="1" step="1" required></label><label>Motivo / observação <input name="reason" maxlength="120" required></label><label>Observação <textarea name="observation" maxlength="2000"></textarea></label><button class="btn" type="submit">Registar ocorrência sem alterar stock</button></form>
-{% endif %}{% if user.role=='admin' and not completion and not compensation %}<h2>Execução física (opcional, administrativa)</h2><p>Usar apenas após comprovar execução física ou retirada do documento com situação física integralmente esclarecida. Esta declaração não repõe stock. Não é um segundo passo obrigatório para o desconto.</p><form method="post" action="/inventory/preparations/{{ order.id }}/complete"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><label>Comprovação <input name="reason" required maxlength="120"></label><button class="btn">Registar execução física concluída</button></form>{% endif %}
+{% endif %}{% if user.role=='admin' and not completion and not compensation and not loading %}<h2>Execução física (opcional, administrativa)</h2><p>Usar apenas após comprovar execução física ou retirada do documento com situação física integralmente esclarecida. Esta declaração não repõe stock. Não é um segundo passo obrigatório para o desconto.</p><form method="post" action="/inventory/preparations/{{ order.id }}/complete"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><label>Comprovação <input name="reason" required maxlength="120"></label><button class="btn">Registar execução física concluída</button></form>{% endif %}
+{% endif %}
+{% if loading %}
+<h2>Recolha e carregamento</h2>
+<p>{{ {'confirmed':'A recolher','loaded':'Camião pronto a sair','reopened':'Carregamento reaberto'}[loading.kind] }}</p>
+{% if loading_incidents %}
+<h3>Grupos com divergência</h3>
+{% for incident in loading_incidents %}
+<p>Ocorrência #{{ incident.id }} · Grupo #{{ incident.pick_id }} · {{ incident.reason }}</p>
+{% if user.role=='admin' %}
+<form method="post" action="/dispatches/{{ order.id }}/incidents/{{ incident.id }}/verify">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}">
+<input type="hidden" name="position_clock" value="{{ proof_clocks[incident.pick_id] }}">
+<label><input name="physically_verified" type="checkbox" value="1" required>Confirmei a presença integral do grupo original na posição</label>
+<label>Artigo <input name="article" maxlength="120" required></label>
+<label>Lote <input name="lot" maxlength="120" required></label>
+<label>Carga <input name="load" maxlength="120" required></label>
+<label>Posição <input name="location" maxlength="120" required></label>
+<label>Tipo <select name="stacked" required><option value="">Selecionar</option><option value="0">Normal</option><option value="1">Sobrepostas</option></select></label>
+<label>Quantidade em unidades da guia <input type="number" min="1" name="quantity" required></label>
+<label>Identificação observada e prova <input name="reason" maxlength="2000" required></label>
+<button class="btn">Reconciliar grupo</button>
+</form>
+{% endif %}
+{% endfor %}
+{% endif %}
+{% if loading.kind == 'confirmed' %}
+{% for pick in picks %}
+{% if pick.id in collected %}
+<p>{{ pick.carga }} / {{ pick.local }} · Recolha registada.</p>
+{% else %}
+<form method="post" action="/dispatches/{{ order.id }}/picks/{{ pick.id }}/collect">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}">
+<label><input name="physically_collected" type="checkbox" value="1" required>Grupo #{{ pick.id }} · Conferi e recolhi {{ pick.quantidade }} · {{ by_line[pick.line_id].artigo }} / {{ by_line[pick.line_id].lote }} · {{ pick.carga }} / {{ pick.local }}</label>
+<label>Prova física <input name="reason" maxlength="2000" required></label><button class="btn">Registar recolha</button>
+</form>
+{% endif %}
+{% endfor %}
+{% endif %}
+{% if (loading.kind != 'loaded' and picks and collected|length == picks|length) or (loading.kind == 'loaded' and user.role == 'admin') %}
+<form method="post" action="/dispatches/{{ order.id }}/loading">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}">
+<input type="hidden" name="version" value="{{ loading.id }}"><input type="hidden" name="request_key" value="{{ loading_key }}">
+{% if loading.kind == 'loaded' %}
+<input type="hidden" name="kind" value="reopened">
+<label><input type="checkbox" name="truck_present" value="1" required>Verifiquei que o camião ainda não saiu e confirmei a situação física da mercadoria</label>
+{% else %}
+<input type="hidden" name="kind" value="loaded">
+<label><input type="checkbox" name="truck_ready" value="1" required>O camião está carregado e pronto a sair</label>
+{% endif %}
+<label>Prova e motivo <input name="reason" maxlength="2000" required></label>
+<button class="btn">{{ 'Reabrir carregamento' if loading.kind == 'loaded' else 'Concluir carregamento' }}</button>
+</form>
+{% endif %}
 {% endif %}
 {% if completion %}<p>Execução física registada por {{ completion.actor }}: {{ completion.reason }}.</p>{% endif %}{% if compensation %}<div class="alert warning">Preparação compensada por inventário #{{ compensation.inventory_id }}. O documento original permanece no histórico; não o reutilizar para recolha.</div>{% endif %}
 {% if user.role=='admin' and order.status=='draft' %}<form method="post" action="/dispatches/{{ order.id }}/cancel"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><label>Motivo do cancelamento <input name="reason" required maxlength="120"></label><button class="btn">Cancelar rascunho sem desconto</button></form>{% endif %}

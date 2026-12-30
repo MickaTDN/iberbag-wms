@@ -58,6 +58,8 @@ def render_preparation(order,info,lines,picks):
     asked = sum(line.quantidade for line in lines)
     prepared = sum(totals.values())
     subtitle = [order.ddn_label, order.reference, f'Cliente: {info.customer}']
+    if getattr(order,'customer_reference',None) and order.customer_reference!='Saída' and not order.customer_reference.startswith('SAÍDA-'):
+        subtitle.append(f'Encomenda: {order.customer_reference}')
     if info.loading_date:
         subtitle.append(f'Data de carregamento: {info.loading_date:%d/%m/%Y}')
     if info.carrier:

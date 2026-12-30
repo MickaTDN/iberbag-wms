@@ -1,0 +1,49 @@
+# Saídas e pendentes Iberbag/Ovar
+
+A revisão aditiva `ddn_0031` acrescenta decisões sobre saldos pendentes,
+emissão de números, registo de recolhas, provas de divergência e eventos de
+carregamento. Os documentos e registos anteriores mantêm os seus bytes e
+referências. A revisão não altera o circuito de contentores ou dos restantes
+clientes.
+
+## Escritório e armazém
+
+1. Abrir **Configurar numeração anual** a partir do detalhe de uma preparação
+   Iberbag. Inicializar o ano de emissão com o primeiro número autorizado e
+   motivo. A sequência é independente das entradas. A confirmação atribui
+   YY/NNN no ano UTC de emissão e preserva a referência de encomenda no livro.
+   O PDF mostra a referência emitida. Quando faltam a configuração ou números
+   disponíveis, o rascunho permanece em revisão.
+2. Criar uma preparação com data de carregamento e rever o plano FIFO.
+   A confirmação exige o digest da revisão apresentada. Um plano vencido
+   regressa à revisão. A confirmação arquiva o PDF uma única vez.
+3. Em **Pendentes**, o escritório pode alterar a data ou cancelar o saldo
+   ainda por atribuir. A decisão não modifica o que já foi atribuído. O motor
+   de atribuição mantém a prioridade de datas e pede escolha nos conflitos.
+4. Num rascunho Mercadona, carregar a revisão Excel para consultar diferenças
+   antes de guardar no mesmo pedido. O WMS preserva o tipo de uma linha existente
+   identificada inequivocamente. Pedidos confirmados ficam protegidos.
+5. O operador ou o escritório confirma a recolha por grupo. A estante passa
+   a livre só após a confirmação física do grupo. Uma divergência bloqueia
+   o grupo afetado e deixa os restantes recolhíveis.
+6. Se o escritório comprovar a presença integral do grupo original, pode
+   reconciliar a divergência com os identificadores observados, prova física
+   e posição atual. Se houve movimentos após a revisão, repetir a conferência.
+   Em caso de falta material ou identidade diferente, conservar o bloqueio.
+7. Confirmar o carregamento com o camião pronto a sair. Para reabrir, o
+   escritório tem de confirmar a presença do camião, revalidar a mercadoria
+   e registar o motivo. A prova de recolha segue no livro. A reabertura e
+   a nova conclusão não voltam a movimentar stock.
+8. Antes de qualquer recolha pode usar-se a compensação por inventário existente
+   para uma preparação elegível sem pendentes. Exige material comprovado nas
+   posições originais e versões físicas atuais. O PDF original fica arquivado.
+
+## Limites deste incremento
+
+Continuam pendentes a localização e reatribuição física de material atribuído
+a pendentes, a resolução das ocorrências comerciais herdadas da Fase 1, as
+revisões de saídas confirmadas com alterações de identidade ou quantidade, a
+substituição de lote, a expedição parcial com decisão sobre faltas físicas e a
+revisão de Excel já confirmado. O circuito conserva o bloqueio nesses casos.
+A ordem física do percurso Mercadona depende da configuração aprovada do
+armazém. Mantêm-se a ordem de destinos configurada e o PDF A4 único.

@@ -1,5 +1,7 @@
 """Synthetic PostgreSQL phase-one Iberbag contract tests."""
 from conftest import confirm_reviewed_receipt
+from conftest import confirm_reviewed_preparation
+
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import hashlib
@@ -122,10 +124,10 @@ def test_quantity_split_types_and_stale_arrumacao(restricted_web):
         assert db.scalars(select(Stock.stacked).order_by(Stock.stacked)).all()==[False,True]
 
 
-def pending_order(db, admin, ref, article, *, lot='', when=None):
+def pending_order(db, admin, ref, article, *, lot='', when=date(2027,3,4)):
     row = (lot,'2','','0',article if not lot else '')
     ident = commercial.save_preparation(db,admin,token_hex(16),ref,'Cliente fictício','normal',[row],loading_date=when,review=True)
-    dispatching.confirm_preparation(db,admin,ident)
+    confirm_reviewed_preparation(db,admin,ident)
     return ident
 
 
@@ -140,7 +142,10 @@ def test_pending_priority_and_manual_conflicts(restricted_web):
         first,(line,)=receive(db,admin,(('ART','MATERIAL','1'),))
         assert commercial.allocations(db,first)[0][3].id==early
         tied=pending_order(db,admin,'EMPATE','ART',when=date(2027,4,9))
-        historical=pending_order(db,admin,'SEM-DATA','ART')
+        # Reproduce an order confirmed by the historical commercial workflow.
+        from unittest.mock import patch
+        with patch('iberbag.iberbag_loading.available', return_value=False):
+            historical=pending_order(db,admin,'SEM-DATA','ART',when=None)
         specific=pending_order(db,admin,'ESPECÍFICA','ART',lot='LOTE',when=date(2027,4,7))
         receipt=receiving.save_receipt(db,admin,token_hex(16),'CONFLITO','2026-03-04',[('ART','LOTE','1')])
         line=db.scalar(select(ReceiptLine).where(ReceiptLine.receipt_id==receipt))
@@ -191,7 +196,7 @@ def test_reservation_and_expedition_protected(restricted_web):
         dispatching.cancel_order(db,admin,reserve,'Reserva fictícia sem recolha',True)
         order=dispatching.save_preparation(db,admin,token_hex(16),'Expedição fictícia',[('L1','1')])
         dispatching.review_preparation(db,admin,order,1)
-        dispatching.confirm_preparation(db,admin,order)
+        confirm_reviewed_preparation(db,admin,order)
         inventorying.close_preparation(db,admin,order,'Recolha comprovada fictícia')
         ident=change(db,admin,receipt,line,stock_id=stock)
         assert db.get(ReceiptCorrection,ident).kind=='occurrence'
@@ -321,7 +326,7 @@ def test_upgrade_preserves_old_receipt_and_encrypted_restore_reconciles_revision
     backup.backup(engine,pre,runner=docker_client,passphrase=BACKUP_PASSWORD)
     old_target=pg_databases(restricted=True)
     assert backup.restore(old_target,pre,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,pre)['revision']==REVISION=='ddn_0030'
+    assert apply_upgrade(engine,pre)['revision']==REVISION=='ddn_0031'
     with Session(engine) as db:
         assert db.get(ReceiptDocument,receipt).pdf==original
         assert revisions.version(db,receipt)==0
@@ -422,7 +427,7 @@ def test_exact_and_article_only_lines_in_one_order_require_line_choice(warehouse
     with Session(engine) as db:
         order=commercial.save_preparation(db,admin,token_hex(16),'DUPLA','Cliente fictício','normal',
             [('LOTE','1','','0',''),('','1','','0','ART')],loading_date=date(2027,3,10),review=True)
-        dispatching.confirm_preparation(db,admin,order)
+        confirm_reviewed_preparation(db,admin,order)
         receipt=receiving.save_receipt(db,admin,token_hex(16),'CONFLITO','2026-03-04',[('ART','LOTE','1')])
         line=db.scalar(select(ReceiptLine).where(ReceiptLine.receipt_id==receipt))
         options=commercial.incoming_plan(db,receipt)[0]['choices']

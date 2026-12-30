@@ -1,4 +1,5 @@
 """Authenticated office screens for commercial pending and documentary compositions."""
+from datetime import date
 import json
 import secrets
 from fastapi import APIRouter, Request, Depends, HTTPException
@@ -7,7 +8,7 @@ from sqlalchemy.orm import Session
 from .app import database,identity,render,context,redirect
 from .receiving_routes import receiving_form,form_actor,failure,integer
 from .database import MercadonaDestination,AllocationCollection,IncompleteComposition
-from . import commercial as service
+from . import commercial as service, iberbag_loading
 from .receiving import ReceivingError
 
 router=APIRouter()
@@ -18,16 +19,24 @@ def pending(request:Request,page:int=1,customer:str='',lote:str='',reference:str
     user,sess=identity(request,db)
     if not user:return redirect('/login')
     rows=[]
-    for item,line,order,info in service.pending_rows(db):
-        done=service.satisfied(db,item.id);balance=item.quantidade-done
+    phase_two=iberbag_loading.available(db)
+    pending_rows=service.pending_rows(db,include_date=phase_two)
+    decisions=iberbag_loading.pending_decisions(db,[item.id for item,*_ in pending_rows])
+    for item,line,order,info in pending_rows:
+        done=service.satisfied(db,item.id)
+        decision=decisions.get(item.id)
+        cancelled=bool(decision and decision.kind=='cancel')
+        loading_date=(decision.loading_date if decision and not cancelled else info.loading_date) if phase_two else None
+        balance=0 if cancelled else item.quantidade-done
         if customer and customer.casefold() not in info.customer.casefold():continue
         if lote and lote!=line.lote:continue
         if reference and reference.casefold() not in order.reference.casefold():continue
         if state=='open' and balance==0:continue
-        rows.append(dict(item=item,line=line,order=order,info=info,done=done,balance=balance))
+        rows.append(dict(item=item,line=line,order=order,info=info,done=done,balance=balance,decision=decision,
+                         cancelled=cancelled,loading_date=loading_date,key=secrets.token_hex(16)))
     total_pages=max(1,(len(rows)+49)//50);page=max(1,min(page,total_pages))
     return render(request,'customer_pending.html',context(request,user,sess,rows=rows[(page-1)*50:page*50],
-        page=page,total_pages=total_pages,customer=customer,lote=lote,reference=reference,state=state))
+        page=page,total_pages=total_pages,customer=customer,lote=lote,reference=reference,state=state,phase_two=phase_two))
 
 
 @router.get('/pending/allocations')
@@ -92,3 +101,19 @@ def composition_save(request:Request,data:dict=Depends(receiving_form),db:Sessio
             integer(data['receipt_line_id']) if data.get('receipt_line_id') else None)
         return redirect('/compositions')
     except ReceivingError as error:return failure(request,user,sess,error)
+
+
+@router.post('/pending/{ident}/decisions')
+def pending_decision(ident: int, request: Request, data: dict=Depends(receiving_form),
+                     db: Session=Depends(database)):
+    user, sess = form_actor(request,db,data,require_admin=True)
+    try:
+        kind = data.get('kind')
+        when = date.fromisoformat(data.get('loading_date','')) if kind=='date' else None
+        iberbag_loading.decide_pending(db,user.id,ident,integer(data.get('version')),data.get('request_key'),
+                                       kind,data.get('reason'),when)
+        return redirect('/pending')
+    except ReceivingError as error:
+        return failure(request,user,sess,error)
+    except ValueError:
+        return failure(request,user,sess,ReceivingError('Indicar uma data de carregamento válida.',400))

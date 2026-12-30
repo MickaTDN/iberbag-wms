@@ -12,6 +12,7 @@ IMMUTABLE = {'iberbag_container_receipts', 'iberbag_container_pallets', 'iberbag
              'valmet_shipments','valmet_shipment_lines','valmet_occurrences','valmet_relocations','valmet_documents',
              'valmet_rolls','valmet_roll_events','valmet_counts','valmet_control_moves','valmet_inventory_decisions','valmet_control_documents'}
 IMMUTABLE |= {'receipt_corrections', 'receipt_correction_documents', 'receipt_occurrence_proofs', 'receipt_putaway_replacements'}
+IMMUTABLE |= {'iberbag_dispatch_seeds', 'iberbag_dispatch_numbers', 'iberbag_pending_decisions', 'iberbag_loading_events', 'iberbag_pick_collections', 'iberbag_pick_proofs'}
 READ_ONLY = {'cosmo_packing_states','cosmo_packing_lines','cosmo_packing_picks','cosmo_packing_ledger','cosmo_packing_moves','physical_staging_areas','physical_staging_positions','physical_staging_events','cosmo_states','physical_location_state','alcobre_owners','nkt_owners','valmet_owners','valmet_positions','valmet_rolls','valmet_roll_states'}
 READ_ONLY.add('receipt_occurrence_resolutions')
 

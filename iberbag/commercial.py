@@ -30,6 +30,11 @@ def save_preparation(db, actor, key, reference, customer, channel, rows, order_i
     if channel=='mercadona': customer='Mercadona'
     if not 1<=len(rows)<=20: raise ReceivingError('Indicar 1–20 linhas.',400)
     from .stacked import validate, enabled
+    from datetime import date
+    from .iberbag_loading import available as loading_available
+
+    if loading_available(db) and type(loading_date) is not date:
+        raise ReceivingError('Indicar uma data de carregamento válida.', 400)
     typed = enabled(db) and any(len(r) >= 4 for r in rows)
     values = []
     for row in rows:
@@ -192,11 +197,18 @@ def office_incoming_plan(db, groups, choices=None, *, preview=True):
             for column in inspect(db.connection()).get_columns('commercial_preparations')
         )
     dated = db.info['pending_loading_date']
-    for pending, line, order, info in pending_rows(db, include_date=dated):
+    from .iberbag_loading import pending_decisions
+
+    rows = pending_rows(db, include_date=dated)
+    decisions = pending_decisions(db, [pending.id for pending, *_ in rows])
+    for pending, line, order, info in rows:
+        decision = decisions.get(pending.id)
+        if decision and decision.kind=='cancel':
+            continue
         balance = pending.quantidade - satisfied(db, pending.id)
         if balance > 0:
-            demands.append(dict(pending=pending, line=line, order=order, info=info, balance=balance,
-                                date=info.loading_date if dated else None))
+            loading_date = decision.loading_date if decision else (info.loading_date if dated else None)
+            demands.append(dict(pending=pending, line=line, order=order, info=info, balance=balance, date=loading_date))
     result = []
     used = set()
     for received, left, stacked in groups:

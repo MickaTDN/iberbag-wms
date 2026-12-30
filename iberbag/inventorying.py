@@ -168,6 +168,10 @@ def open_preparations(db,row,except_order=None):
         DispatchOrder.status=='confirmed',PreparationCompletion.order_id.is_(None),
         PreparationCompensation.order_id.is_(None),DispatchLine.artigo==row['artigo'],DispatchLine.lote==row['lote'],
         DispatchPick.carga==row['carga'],DispatchPick.local==row['scope'].local,DispatchLine.stacked==row['stacked'])
+    from .iberbag_loading import available
+    if available(db):
+        from .database import IberbagPickCollection
+        query = query.where(~select(IberbagPickCollection.id).where(IberbagPickCollection.pick_id==DispatchPick.id).exists())
     if except_order is not None: query=query.where(DispatchOrder.id!=except_order)
     return db.scalar(query.limit(1))
 
@@ -208,6 +212,10 @@ def approve_inventory(db,actor,inventory_id,reason,compensate_order=None):
         if db.scalar(select(CustomerPending.id).join(DispatchLine).where(DispatchLine.order_id==order.id).limit(1)):
             raise InventoryError('Preparação com pendentes comerciais: compensação automática bloqueada; reconciliar encomenda e direitos dos clientes administrativamente.')
         if db.get(PreparationCompensation,order.id): raise InventoryError('Preparação já compensada.')
+        from .iberbag_loading import state, collections
+        current = state(db,order.id)
+        if current and (current.kind!='confirmed' or collections(db,picks(db,order.id))):
+            raise InventoryError('Foi registada recolha ou carregamento. Reconciliar a situação física antes de compensar.')
         versions=json.loads(doc.stock_versions)
         pick_locations=set(p.local for p in picks(db,order.id))
         if not versions or set(versions)!=pick_locations: raise InventoryError('Sem versões comprovadas na confirmação original; exigir reconciliação administrativa.')
@@ -304,6 +312,10 @@ def report_shortage(db,actor,key,pick_id,qty,reason,observation=''):
     if not pick: raise InventoryError('Grupo inexistente.',404)
     line=db.get(DispatchLine,pick.line_id); order=db.get(DispatchOrder,line.order_id)
     if order.status!='confirmed': raise InventoryError('Ocorrência pós-impressão exige preparação confirmada.')
+    from .iberbag_loading import collections, state
+    current = state(db,order.id)
+    if current and (current.kind!='confirmed' or collections(db,[pick])):
+        raise InventoryError('A recolha já foi confirmada. Manter a mercadoria em verificação no escritório.')
     total=db.scalar(select(func.coalesce(func.sum(StockIncident.quantidade),0)).where(StockIncident.pick_id==pick.id))
     if total+qty>pick.quantidade: raise InventoryError('Faltas comunicadas excedem a quantidade dessa linha impressa.')
     incident=StockIncident(request_key=key,pick_id=pick.id,quantidade=qty,reason=reason,observation=observation,actor=actor.username)
@@ -318,6 +330,9 @@ def close_preparation(db,actor,order_id,reason):
     admin(actor); reason=required_note(reason,'Comprovação física')
     order=db.get(DispatchOrder,order_id)
     if not order or order.status!='confirmed': raise InventoryError('Preparação não confirmada.')
+    from .iberbag_loading import state
+    if state(db,order_id):
+        raise InventoryError('Registar cada recolha e concluir o carregamento no detalhe da saída.')
     if db.get(PreparationCompletion,order_id): return order_id
     from .dispatching import picks
     from .receipt_corrections import require_stock_clear
@@ -342,6 +357,11 @@ def resolve_incident(db,actor,incident_id,reason,inventory_id=None):
     incident=db.get(StockIncident,incident_id)
     if not incident: raise InventoryError('Ocorrência inexistente.',404)
     if incident.status=='resolved': return incident.id
+    if incident.pick_id:
+        from .iberbag_loading import state
+        pick = db.get(DispatchPick,incident.pick_id)
+        if state(db,db.get(DispatchLine,pick.line_id).order_id):
+            raise InventoryError('Esta divergência requer prova específica da palete comercial.')
     if inventory_id:
         inv=db.get(PhysicalInventory,inventory_id)
         if not inv or inv.status!='applied': raise InventoryError('Referenciar inventário aprovado, não uma contagem sem tratamento.')

@@ -102,11 +102,12 @@ def render_preparation(order,info,lines,picks):
 
 def render_receipt(receipt,rows,*,revision=()):
     sections=[]
+    column, unit = ("Unid. guia", "unidades documentais") if revision else ("Paletes", "paletes")
     for dest in dict.fromkeys(row['destination'] for row in rows):
         group=[row for row in rows if row['destination']==dest]
         data=[(r['artigo'],r['lote'],r['quantidade'],r['reference'],r['status']) for r in group]
-        sections.append(('Destino: '+dest,('Artigo','Lote','Paletes','Encomenda','Instrução'),data,
-            f'Total por destino: {sum(r["quantidade"] for r in group)} paletes',dest!='Stock normal'))
+        sections.append(('Destino: '+dest,('Artigo','Lote',column,'Encomenda','Instrução'),data,
+            f'Total por destino: {sum(r["quantidade"] for r in group)} {unit}',dest!='Stock normal'))
     from .stacked import WARNING
     closing = ('Colaborador: ________________________________________',)
     if any(WARNING in row['status'] for row in rows):
@@ -116,4 +117,4 @@ def render_receipt(receipt,rows,*,revision=()):
          f'Recebeu: {receipt.receiver} · Confirmada: {receipt.confirmed_at} UTC',
          'Separar mercadoria de clientes. A recolha física não desconta novamente o stock.',
          *revision,
-         f'Total da carga: {sum(r["quantidade"] for r in rows)} paletes'],sections,closing=closing)
+         f'Total da carga: {sum(r["quantidade"] for r in rows)} {unit}'],sections,closing=closing)

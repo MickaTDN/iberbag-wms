@@ -1,2 +1,2 @@
 """Schema head without initializing a database engine."""
-REVISION = "ddn_0028"
+REVISION = "ddn_0029"

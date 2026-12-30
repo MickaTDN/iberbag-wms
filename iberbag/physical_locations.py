@@ -154,8 +154,8 @@ def putaway_hold(db,actor,record):
     _emit(db,actor,record.local,'putaway_hold',record.id)
 
 
-def putaway_commit(db,actor,record):
-    _emit(db,actor,record.local,'putaway_commit',record.id,record.stock_id)
+def putaway_commit(db,actor,record, *, reason='Movimento físico confirmado'):
+    _emit(db,actor,record.local,'putaway_commit',record.id,record.stock_id,reason=reason)
 
 
 def transfer_hold(db,actor,record):

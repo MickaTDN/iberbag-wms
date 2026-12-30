@@ -183,11 +183,13 @@ def edit_receipt(receipt_id: int, request: Request, db: Session = Depends(databa
     if user.role != 'admin' and service.office_only(db):
         return forbidden(request, user, sess)
     receipt = db.get(Receipt, receipt_id)
-    if not receipt or receipt.created_by != user.id or receipt.status != 'draft':
+    if (not receipt or receipt.status != 'draft'
+            or (receipt.created_by != user.id and not service.historical_operator_draft(db, receipt, user))):
         return forbidden(request, user, sess)
     lines = db.scalars(select(ReceiptLine).where(ReceiptLine.receipt_id == receipt.id).order_by(ReceiptLine.id)).all()
     return render(request, 'receipt_form.html', context(request, user, sess, receipt=receipt,
-        lines=lines, received_pairs=service.received_pairs(db, receipt.id), request_key=receipt.request_key))
+        lines=lines, received_pairs=service.received_pairs(db, receipt.id), request_key=receipt.request_key,
+        office_intervention=service.historical_operator_draft(db, receipt, user)))
 
 
 @router.post('/receipts/review')
@@ -199,7 +201,7 @@ def review_receipt(request: Request, data: dict = Depends(receiving_form), db: S
         rows = [row for row in rows if any(value.strip() for value in row)]
         receipt_id = service.save_receipt(db, user.id, data.get('request_key'), data.get('code'),
             data.get('received_on'), rows, integer(data['receipt_id']) if data.get('receipt_id') else None,
-            integer(data['version']) if data.get('version') else None)
+            integer(data['version']) if data.get('version') else None, intervention=data.get('intervention'))
         return redirect(f'/receipts/{receipt_id}')
     except service.ReceivingError as error:
         return failure(request, user, sess, error)
@@ -210,6 +212,10 @@ def receipt_detail(receipt_id: int, request: Request, db: Session = Depends(data
     user, sess = identity(request, db)
     if not user:
         return redirect('/login')
+    return render_receipt_detail(request, db, user, sess, receipt_id)
+
+
+def render_receipt_detail(request, db, user, sess, receipt_id, choices=None, intervention=None):
     receipt = db.get(Receipt, receipt_id)
     if not receipt or (receipt.status == 'draft' and receipt.created_by != user.id and user.role != 'admin'):
         raise HTTPException(404, 'Entrada não encontrada.')
@@ -218,11 +224,32 @@ def receipt_detail(receipt_id: int, request: Request, db: Session = Depends(data
         Putaway.status == 'confirmed').order_by(Putaway.id)).all()
     preview=[];preview_error=None
     if receipt.status=='draft':
-        try:preview=commercial.incoming_plan(db,receipt.id)
+        try:preview=commercial.incoming_plan(db,receipt.id,choices)
         except service.ReceivingError as error:preview_error=str(error)
     history = db.scalars(select(ReceiptCorrection).where(ReceiptCorrection.receipt_id == receipt.id)
                          .order_by(ReceiptCorrection.id.desc())).all() if revisions.available(db) else []
+    from .database import PhysicalLocationState, ReceiptOccurrenceResolution
+    resolved, stale_tasks = set(), []
+    if revisions.reconciliation_available(db):
+        resolved = set(db.scalars(select(ReceiptOccurrenceResolution.occurrence_id).join(ReceiptCorrection).where(
+            ReceiptCorrection.receipt_id == receipt.id)))
+        current = revisions.latest(db, receipt.id) if user.role == 'admin' else None
+        if current:
+            stale_tasks = db.scalars(select(Putaway).join(ReceiptLine).join(PhysicalLocationState,
+                (PhysicalLocationState.source_id == Putaway.id) & (PhysicalLocationState.context_id == context_id(db))
+            ).where(ReceiptLine.receipt_id == receipt.id, Putaway.status == 'draft',
+                    Putaway.id <= current.putaway_cutoff, PhysicalLocationState.state == 'pending_putaway',
+                    PhysicalLocationState.source_kind == 'putaway').order_by(Putaway.id)).all()
+    submitted_choices = {line: ','.join('.'.join(map(str, value)) if isinstance(value, tuple) else str(value)
+                                        for value in options) for line, options in (choices or {}).items()}
+    can_edit = receipt.created_by == user.id or service.historical_operator_draft(db, receipt, user)
+    conflict = next((row for row in preview if row.get('choices')), None)
+    preview_digest = (commercial.reviewed_plan_digest(preview) if service.office_only(db) and
+                      receipt.status == 'draft' and not conflict and not preview_error else None)
     return render(request, 'receipt_detail.html', context(request, user, sess, receipt=receipt,
+        resolved=resolved, stale_tasks=stale_tasks, can_edit=can_edit, office_intervention=can_edit and receipt.created_by != user.id,
+        choice_conflict=conflict, preview_digest=preview_digest,
+        submitted_choices=submitted_choices, intervention=intervention,
         corrections=history, effective={line.id: revisions.effective_quantity(db,line) for line in lines},
         blocked_reasons={row.id:json.loads(row.details)['blocked'] for row in history if row.kind=='occurrence'},
         lines=lines,received_pairs=service.received_pairs(db, receipt.id),preview=preview,preview_error=preview_error,allocations=commercial.allocations(db,receipt.id),document=db.get(ReceiptDocument,receipt.id),pending={line.id: service.remaining(db, line) for line in lines}, events=events))
@@ -235,8 +262,32 @@ def confirm_receipt(receipt_id: int, request: Request, data: dict = Depends(rece
         choices = {integer(name.removeprefix('pending_order_')): (
             pending_choices(value) if service.office_only(db) else integer(value)
         ) for name, value in data.items() if name.startswith('pending_order_') and value}
-        service.confirm_receipt(db, user.id, receipt_id, integer(data.get('version')), choices)
+        intervention = data.get('intervention')
+        if service.office_only(db) and data.get('choose_line'):
+            receipt = db.get(Receipt, receipt_id)
+            service.receipt_intervention(db, receipt, user, intervention)
+            if receipt.status != 'draft' or receipt.version != integer(data.get('version')):
+                raise service.ReceivingError('O rascunho mudou. Reabrir a entrada.')
+            picked = pending_choices(data.get('pending_selection', ''))
+            if len(picked) != 1:
+                raise service.ReceivingError('Selecionar uma encomenda de cada vez.', 400)
+            choices.setdefault(integer(data['choose_line']), []).extend(picked)
+            return render_receipt_detail(request, db, user, sess, receipt_id, choices, intervention)
+        service.confirm_receipt(db, user.id, receipt_id, integer(data.get('version')), choices,
+                                intervention=intervention, preview_digest=data.get('preview_digest'))
         return redirect(f'/receipts/{receipt_id}')
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
+
+
+@router.post('/receipts/{receipt_id}/occurrences/{occurrence_id}/resolve')
+def resolve_receipt_occurrence(receipt_id: int, occurrence_id: int, request: Request,
+                               data: dict=Depends(receiving_form), db: Session=Depends(database)):
+    user, sess = form_actor(request, db, data, require_admin=True)
+    try:
+        revisions.resolve_occurrence(db, user.id, receipt_id, occurrence_id, integer(data.get('inventory_id')),
+                                     data.get('evidence'))
+        return redirect(f'/receipts/{receipt_id}#correction-{occurrence_id}')
     except service.ReceivingError as error:
         return failure(request, user, sess, error)
 
@@ -286,8 +337,23 @@ def putaway_detail(operation_id: int, request: Request, db: Session = Depends(da
         raise HTTPException(404, 'Arrumação não encontrada.')
     line = db.get(ReceiptLine, operation.line_id)
     receipt = db.get(Receipt, line.receipt_id)
+    current = revisions.latest(db, receipt.id)
+    stale = bool(current and current.putaway_cutoff >= operation.id)
     return render(request, 'putaway_detail.html', context(request, user, sess, operation=operation,
-        line=line, receipt=receipt,shared_position=shared))
+        line=line, receipt=receipt, shared_position=shared, stale=stale, revision=current.revision if current else 0))
+
+
+@router.post('/putaway/{operation_id}/reconcile')
+def reconcile_putaway(operation_id: int, request: Request, data: dict=Depends(receiving_form),
+                      db: Session=Depends(database)):
+    user, sess = form_actor(request, db, data, require_admin=True)
+    try:
+        if data.get('physically_present') != '1':
+            raise service.ReceivingError('Confirmar a presença física e a identificação na posição.')
+        service.reconcile_putaway(db, user.id, operation_id, integer(data.get('revision')), data.get('evidence'))
+        return redirect(f'/putaway/{operation_id}')
+    except service.ReceivingError as error:
+        return failure(request, user, sess, error)
 
 
 @router.post('/putaway/batch/review')

@@ -319,6 +319,11 @@ def close_preparation(db,actor,order_id,reason):
     order=db.get(DispatchOrder,order_id)
     if not order or order.status!='confirmed': raise InventoryError('Preparação não confirmada.')
     if db.get(PreparationCompletion,order_id): return order_id
+    from .dispatching import picks
+    from .receipt_corrections import require_stock_clear
+    plan = picks(db, order_id)
+    for pick in plan:
+        require_stock_clear(db, pick.stock_id)
     open_case=db.scalar(select(StockIncident.id).join(DispatchPick,DispatchPick.id==StockIncident.pick_id).join(DispatchLine).where(DispatchLine.order_id==order_id,StockIncident.status=='open'))
     if open_case: raise InventoryError('Há divergências por resolver; não marcar execução física concluída.')
     for local in set(db.scalars(select(DispatchPick.local).join(DispatchLine).where(DispatchLine.order_id==order_id))):
@@ -326,8 +331,7 @@ def close_preparation(db,actor,order_id,reason):
     db.add(PreparationCompletion(order_id=order_id,reason=reason,actor=actor.username))
     db.flush()
     from .physical_locations import dispatch_release
-    from .dispatching import picks
-    dispatch_release(db,actor,order_id,picks(db,order_id),reason)
+    dispatch_release(db,actor,order_id,plan,reason)
     db.add(Audit(username=actor.username,action='EXECUCAO_FISICA',details=f'Preparação {order_id}; {reason}; stock inalterado.'))
     return order_id
 

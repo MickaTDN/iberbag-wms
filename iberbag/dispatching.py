@@ -19,10 +19,14 @@ def picks(db, order_id):
 
 
 def availability(db, artigo, lote, stacked=False):
+    from .receipt_corrections import eligible_stock
+
     total = db.scalar(select(func.coalesce(func.sum(Stock.quantidade), 0)).where(
-        Stock.artigo == artigo, Stock.lote == lote, Stock.quantidade > 0, Stock.stacked == stacked))
-    reserved = db.scalar(select(func.coalesce(func.sum(DispatchPick.quantidade), 0)).join(DispatchLine).join(DispatchOrder).where(
-        DispatchLine.artigo == artigo, DispatchLine.lote == lote, DispatchLine.stacked == stacked, DispatchOrder.status.in_(ACTIVE)))
+        Stock.artigo == artigo, Stock.lote == lote, Stock.quantidade > 0, Stock.stacked == stacked, eligible_stock(db)))
+    reserved = db.scalar(select(func.coalesce(func.sum(DispatchPick.quantidade), 0)).join(
+        DispatchLine).join(DispatchOrder).join(Stock, Stock.id == DispatchPick.stock_id).where(
+        DispatchLine.artigo == artigo, DispatchLine.lote == lote, DispatchLine.stacked == stacked,
+        DispatchOrder.status.in_(ACTIVE), eligible_stock(db)))
     return {'total': total, 'reserved': reserved, 'free': max(0, total - reserved)}
 
 
@@ -77,8 +81,9 @@ def fifo(db, line, allow_shortage=False, consumed=None):
     article = resolve(db,line.lote,required=False)
     if article is not None and article != line.artigo:
         raise DispatchError('Artigo/lote contraditório. Exige reconciliação administrativa.')
+    from .receipt_corrections import eligible_stock
     rows = db.execute(select(Stock, Carga).outerjoin(Carga, Carga.codigo == Stock.carga).where(
-        Stock.artigo == line.artigo, Stock.lote == line.lote, Stock.stacked == line.stacked, Stock.quantidade > 0).order_by(
+        Stock.artigo == line.artigo, Stock.lote == line.lote, Stock.stacked == line.stacked, Stock.quantidade > 0, eligible_stock(db)).order_by(
         Carga.entrada, Carga.id, Stock.id).with_for_update(of=Stock)).all()
     unknown = [stock.carga for stock, carga in rows if carga is None or carga.entrada is None]
     if unknown:
@@ -149,6 +154,9 @@ def check_order(db, actor, order_id, actuals, note=''):
             return order.id
         raise DispatchError('A conferência já foi registada e não pode ser substituída.')
     if order.status != 'ready': raise DispatchError('Rever o pedido antes de conferir.')
+    from .receipt_corrections import require_stock_clear
+    for pick in plan:
+        require_stock_clear(db, pick.stock_id)
     mismatch = any(p.quantidade != values[p.id] for p in plan)
     if mismatch and not note:
         raise DispatchError('Descreve a divergência física; será necessária resolução administrativa.', 400)

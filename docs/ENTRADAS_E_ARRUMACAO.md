@@ -201,3 +201,35 @@ A atualização para `ddn_0028` segue o procedimento existente de backup cifrado
 restauro reconciliado e atualização autorizada. Reaplicar os privilégios runtime
 pelo utilitário de manutenção para incluir a consulta e inserção restritas aos
 livros novos. As revisões e os PDFs são conciliados pelo restauro existente.
+
+### Reconciliação após revisão Iberbag/Ovar
+
+A revisão aditiva `ddn_0029` preserva os documentos e movimentos anteriores.
+Uma ocorrência retira da disponibilidade o grupo daquela posição. Quando a
+ocorrência só identifica a linha, ficam bloqueados o saldo dessa linha e o
+grupo correspondente da mesma carga. As reservas e atribuições anteriores
+mantêm-se. FIFO, recolhas, transferências e conclusão física revalidam o bloqueio.
+
+No detalhe da entrada, o Administrador pode resolver uma ocorrência com um
+inventário posterior aprovado que comprove os saldos nas posições afetadas.
+Registar também a identificação física e os documentos conferidos. A resolução
+é acrescentada ao histórico e não ajusta stock. Se houver divergência, concluir
+a conferência e os ajustes autorizados primeiro. Um aumento de inventário ou
+uma transferência pode misturar origens numa posição. Enquanto essa origem
+não puder ser comprovada, uma correção da guia sobre o grupo gera ocorrência.
+Continua em vigor o bloqueio de aumentos por inventário em cargas por arrumar.
+
+Em **Arrumações**, abrir a tarefa antiga que ainda detém a atribuição da
+estante partilhada. Confirmar a presença, a etiqueta e a identidade originais
+da palete e juntar prova. A reconciliação confirma a tarefa existente se
+a revisão atual ainda tiver saldo para essa identidade. Se a posição, a
+identidade ou o saldo divergirem, manter o bloqueio para conferência. Usar o
+cancelamento físico exclusivamente quando a posição estiver de facto vazia.
+
+O escritório pode editar ou confirmar rascunhos históricos de operadores com
+motivo explícito e registo da intervenção. A autoria original fica no
+rascunho. A confirmação identifica o responsável efetivo.
+
+Na pré-visualização de pendentes, aplicar cada escolha antes de escolher na
+linha seguinte. O documento revisto distingue a quantidade original da guia
+da classificação comprovada e assinala os conjuntos de duas paletes físicas.

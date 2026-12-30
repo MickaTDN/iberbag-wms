@@ -5,13 +5,33 @@
 <p>Data de entrada: {{ receipt.received_on.strftime('%d/%m/%Y') }}. Responsável pela receção: {{ receipt.receiver or user.username }}.</p>
 {% if receipt.confirmed_at %}<p>Confirmada em {{ receipt.confirmed_at|pt_datetime }}. Registo #{{ receipt.id }}.</p>{% endif %}
 <section class="panel"><table><thead><tr><th>Artigo</th><th>Lote</th><th>Recebidas</th><th>Por arrumar</th></tr></thead><tbody>{% for line in lines %}<tr><td>{{ line.artigo }} (linha #{{ line.id }})</td><td>{{ line.lote }}</td><td>{{ effective[line.id] }}{% if line.id in received_pairs %} conjuntos sobrepostos{% endif %}</td><td>{{ pending[line.id] }}</td></tr>{% endfor %}</tbody></table></section>
-{% if receipt.status == 'draft' and can_office_write %}
-<p>Confirma a carga, a data e todas as quantidades. A receção confirmada fica no histórico e não pode ser alterada.</p>
-{% if receipt.created_by == user.id %}<a class="btn btn-light" href="/receipts/{{ receipt.id }}/edit">Corrigir</a>{% endif %}
-<form method="post" action="/receipts/{{ receipt.id }}/confirm"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><input type="hidden" name="version" value="{{ receipt.version }}">{% for row in preview if row.choices %}<p>{{ row.line.artigo }} / {{ row.line.lote }} · {{ row.quantidade }} por atribuir.</p>{% if user.role=='admin' %}
-{% if active_context_id == 1 %}<ul>{% for order in row.choices %}<li>#{{ order.id }}{% if order.line_id %}.{{ order.line_id }}{% endif %} · {{ order.reference }} · {{ order.customer }} {{ order.destination }} · {{ order.date or "Data por confirmar" }} · {{ order.lot or "Só artigo" }} · {{ order.balance }} pendentes{% if not order.eligible %} · prioridade posterior{% endif %}</li>{% endfor %}</ul><label>Encomendas a escolher, por ordem <input name="pending_order_{{ row.line.id }}" placeholder="Ex.: 12, 15.21" required></label>{% else %}<label>Encomenda pendente <select name="pending_order_{{ row.line.id }}" required><option value="">Selecionar</option>{% for order in row.choices %}<option value="{{ order.id }}">#{{ order.id }}{% if order.line_id %}.{{ order.line_id }}{% endif %} · {{ order.reference }} · {{ order.customer }} · {{ order.balance }} pendentes</option>{% endfor %}</select></label>{% endif %}
+{% if receipt.status == 'draft' and can_office_write and (can_edit or active_context_id != 1) %}
+<p>Confirma a carga, a data e todas as quantidades.</p>
+{% if can_edit %}<a class="btn btn-light" href="/receipts/{{ receipt.id }}/edit">Corrigir</a>{% endif %}
+{% if not preview_error %}
+<form method="post" action="/receipts/{{ receipt.id }}/confirm">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><input type="hidden" name="version" value="{{ receipt.version }}">
+{% if office_intervention %}<label>Motivo da intervenção no rascunho do operador <input name="intervention" value="{{ intervention or '' }}" maxlength="2000" required></label>{% endif %}
+{% if active_context_id == 1 %}
+{% if preview_digest %}<input type="hidden" name="preview_digest" value="{{ preview_digest }}">{% endif %}
+{% for line_id, value in submitted_choices.items() %}<input type="hidden" name="pending_order_{{ line_id }}" value="{{ value }}">{% endfor %}
+{% if choice_conflict %}
+<input type="hidden" name="choose_line" value="{{ choice_conflict.line.id }}">
+<label>{{ choice_conflict.line.artigo }} / {{ choice_conflict.line.lote }} · {{ choice_conflict.quantidade }} por atribuir
+<select name="pending_selection" required><option value="">Selecionar encomenda</option>
+{% for order in choice_conflict.choices if order.eligible %}<option value="{{ order.id }}.{{ order.line_id }}">#{{ order.id }} · {{ order.reference }} · {{ order.customer }} {{ order.destination }} · {{ order.date or 'Data por confirmar' }} · {{ order.lot or 'Só artigo' }} · {{ order.balance }} pendentes</option>{% endfor %}
+</select></label>
+{% endif %}
+{% else %}
+{% for row in preview if row.choices %}{% if user.role=='admin' %}
+<label>Encomenda pendente para {{ row.line.artigo }} / {{ row.line.lote }}
+<select name="pending_order_{{ row.line.id }}" required><option value="">Selecionar</option>
+{% for order in row.choices %}<option value="{{ order.id }}">#{{ order.id }} · {{ order.reference }} · {{ order.customer }} · {{ order.balance }} pendentes</option>{% endfor %}
+</select></label>
 {% else %}<p>Uma confirmação administrativa é necessária nesta linha.</p>{% endif %}{% endfor %}
-<button class="btn" type="submit">Confirmar receção</button></form>
+{% endif %}
+<button class="btn" type="submit">{{ 'Aplicar escolha e rever saldos' if active_context_id == 1 and choice_conflict else 'Confirmar receção' }}</button></form>
+{% endif %}
 {% elif receipt.status == 'confirmed' %}<a class="btn" href="/putaway">Arrumar paletes para stock normal</a>{% endif %}
 {% if preview_error %}<div class="alert warning">{{ preview_error }}</div>{% endif %}
 {% if preview %}<h2>Pré-visualização da atribuição automática</h2><p>Sem movimentos nesta revisão. As quantidades são revalidadas na confirmação; consultar o PDF confirmado antes de imprimir.</p><table><thead><tr><th>Lote / artigo</th><th>Paletes</th><th>Cliente / destino</th><th>Encomenda</th></tr></thead><tbody>{% for row in preview %}<tr><td>{{ row.line.lote }} / {{ row.line.artigo }}</td><td>{{ row.quantidade }}</td><td>{{ 'Seleção administrativa' if row.choices else row.customer or ('Conjuntos sobrepostos / Chão' if row.line.id in received_pairs else 'Stock normal / arrumação') }} {{ '/ '+row.destination if row.destination else '' }}</td><td>{{ row.order.reference if row.order else '—' }}</td></tr>{% endfor %}</tbody></table>{% endif %}
@@ -26,6 +46,17 @@
 {% if receipt.status == 'confirmed' and can_office_write and active_context_id == 1 and document %}
 <p><a class="btn" href="/receipts/{{ receipt.id }}/correction">Corrigir entrada confirmada</a></p>
 {% endif %}
+{% if stale_tasks %}<section class="panel"><h2>Arrumações pendentes de reconciliação</h2><ul>
+{% for task in stale_tasks %}<li><a href="/putaway/{{ task.id }}">Arrumação #{{ task.id }} · {{ task.local }}</a></li>{% endfor %}
+</ul></section>{% endif %}
 {% if corrections %}<section class="panel"><h2>Revisões e ocorrências</h2>
-{% for correction in corrections %}<p id="correction-{{ correction.id }}">{% if correction.revision %}<a href="/receipts/{{ receipt.id }}/correction/{{ correction.revision }}/document.pdf">PDF revisão {{ correction.revision }}</a>{% else %}Ocorrência #{{ correction.id }} · {{ blocked_reasons[correction.id] }}{% endif %} · {{ correction.created_at|pt_datetime }} · {{ correction.reason }}</p>{% endfor %}</section>{% endif %}
+{% for correction in corrections %}<p id="correction-{{ correction.id }}">{% if correction.revision %}<a href="/receipts/{{ receipt.id }}/correction/{{ correction.revision }}/document.pdf">PDF revisão {{ correction.revision }}</a>{% else %}Ocorrência #{{ correction.id }} · {{ 'Reconciliada' if correction.id in resolved else blocked_reasons[correction.id] }}{% endif %} · {{ correction.created_at|pt_datetime }} · {{ correction.reason }}</p>
+{% if correction.kind == 'occurrence' and correction.id not in resolved and user.role == 'admin' %}
+<form method="post" action="/receipts/{{ receipt.id }}/occurrences/{{ correction.id }}/resolve">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}">
+<label>Inventário aprovado após a ocorrência (n.º) <input name="inventory_id" type="number" min="1" required></label>
+<label>Prova documental e física da reconciliação <input name="evidence" maxlength="2000" required></label>
+<button class="btn" type="submit">Reconciliar ocorrência</button>
+</form>
+{% endif %}{% endfor %}</section>{% endif %}
 {% endblock %}

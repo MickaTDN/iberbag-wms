@@ -538,8 +538,10 @@ class PendingAllocation(Scoped, Base):
     quantidade: Mapped[int] = mapped_column(Integer, nullable=False)
     actor: Mapped[str] = mapped_column(String(60), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
-    __table_args__ = (UniqueConstraint('pending_id','receipt_line_id',name='pending_allocation_unique'),
-                     CheckConstraint('quantidade > 0', name='pending_allocation_positive'))
+    correction_id: Mapped[int | None] = mapped_column(ForeignKey('receipt_corrections.id'), deferred=True,
+                                                      server_default=text('NULL'))
+    __mapper_args__ = {'eager_defaults': False}
+    __table_args__ = (CheckConstraint('quantidade > 0', name='pending_allocation_positive'),)
 
 
 class AllocationCollection(Scoped, Base):
@@ -593,6 +595,16 @@ class ReceiptCorrectionDocument(Scoped, Base):
     correction_id: Mapped[int] = mapped_column(ForeignKey('receipt_corrections.id'), nullable=False, unique=True)
     pdf: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class ReceiptOccurrenceResolution(Scoped, Base):
+    __tablename__ = 'receipt_occurrence_resolutions'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    occurrence_id: Mapped[int] = mapped_column(ForeignKey('receipt_corrections.id'), nullable=False)
+    inventory_id: Mapped[int] = mapped_column(ForeignKey('physical_inventories.id'), nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 class ContainerReceipt(Scoped, Base):

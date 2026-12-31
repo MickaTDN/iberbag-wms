@@ -20,9 +20,10 @@ from sqlalchemy.exc import IntegrityError
 from fastapi.testclient import TestClient
 from alembic import command
 from iberbag import commercial as biz,dispatching as dispatch,receiving as receipt,inventorying as inv,backup,transfer
+from iberbag import iberbag_allocations
 from iberbag.database import (Stock,Carga,DispatchOrder,DispatchLine,DispatchPick,DispatchDocument,Receipt,ReceiptLine,ReceiptDocument,
     CustomerPending,PendingAllocation,AllocationCollection,CommercialPreparation,MercadonaDestination,IncompleteComposition,
-    Audit,LocationClock,User)
+    Audit,IberbagAllocationEvent,LocationClock,User)
 from iberbag.migrations import config,REVISION
 from test_receiving import warehouse
 from test_security_regressions import restricted_web
@@ -56,6 +57,16 @@ def shortage(engine,actor,qty=4,customer='CLIENTE FICTÍCIO',loading_date=None):
 
 
 def pdf_text(data):return '\n'.join(p.extract_text() for p in PdfReader(BytesIO(data)).pages)
+
+
+def reviewed_collection(db,actor,allocation,*,retry=False):
+    data=dict(kind='collect',source='Chão',source_pending=allocation.pending_id,
+              quantity=allocation.quantidade,reason='Recolha integral fictícia comprovada')
+    _,_,digest=iberbag_allocations.review(db,db.get(User,actor),allocation.id,data)
+    key=secrets.token_hex(16)
+    assert biz.record_collection(db,actor,allocation.id,data['reason'],key=key,data=data,digest=digest)==allocation.id
+    if retry:
+        assert biz.record_collection(db,actor,allocation.id,data['reason'],key=key,data=data,digest=digest)==allocation.id
 
 
 def test_sufficient_and_partial_immediate_debit_idempotent_and_pdf(warehouse):
@@ -125,10 +136,9 @@ def test_pending_loading_date_priority_partial_full_and_normal_excess(restricted
         with pytest.raises(receipt.ReceivingError):receipt.review_putaway(db,actor,secrets.token_hex(16),line2,'A101','1')
         assert db.get(ReceiptDocument,second).pdf==original
         for allocation,*_ in biz.allocations(db):
-            biz.record_collection(db,actor,allocation.id,'Recolha integral fictícia comprovada')
-            biz.record_collection(db,actor,allocation.id,'Repetição sem segundo desconto')
+            reviewed_collection(db,actor,allocation,retry=True)
         assert db.scalar(select(func.sum(Stock.quantidade)))==3
-        assert db.scalar(select(func.count()).select_from(AllocationCollection))==3
+        assert db.scalar(select(func.count()).select_from(IberbagAllocationEvent).where(IberbagAllocationEvent.kind=='collect'))==3
 
 
 def test_preview_is_read_only_and_confirm_allocates_current_balance(warehouse):
@@ -270,7 +280,7 @@ def test_inventory_does_not_recreate_uncollected_customer_goods(warehouse):
     ident,scopes=inventory(engine,actor);count(engine,actor,scopes['Chão'],[('A','L','CLIENT-HELD','2')]);submit(engine,actor,ident)
     with pytest.raises(receipt.ReceivingError,match='aguardar recolha'):approve(engine,actor,ident)
     with Session(engine) as db:
-        allocation=db.scalar(select(PendingAllocation));biz.record_collection(db,actor,allocation.id,'Recolha integral fictícia comprovada')
+        allocation=db.scalar(select(PendingAllocation));reviewed_collection(db,actor,allocation)
     with pytest.raises(receipt.ReceivingError,match='mudou|movimento|confer'):approve(engine,actor,ident)
     with Session(engine) as db:assert db.scalar(select(func.sum(Stock.quantidade)))==0
 
@@ -558,7 +568,7 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
     backup.backup(engine, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
     restored = pg_databases(restricted=True)
     assert backup.restore(restored, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
-    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0034'
+    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0035'
     with Session(engine) as db:
         assert db.get(DispatchOrder, ident).reference == 'RASCUNHO CLEVO'
         commercial = db.get(CommercialPreparation, ident)

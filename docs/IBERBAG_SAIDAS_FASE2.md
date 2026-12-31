@@ -111,3 +111,25 @@ exigem prova específica antes de concluir uma saída ainda em aberto.
 Material de origem ambígua, recolhido ou com carregamento
 concluído permanece dependente de reconciliação do circuito aplicável.
 O backup cifrado concilia as provas, os movimentos, o crédito e a ocupação.
+
+### Revisão, saldos históricos e compensação
+
+Nos esquemas `ddn_0034` e posteriores, a confirmação da recolha exige a
+posição, encomenda, quantidade e digest apresentados na revisão. O endereço
+histórico de confirmação aplica a mesma validação. Um reenvio com a mesma
+chave, prova e dados conserva a recolha registada.
+
+O backup e o restauro reconstituem por ordem temporal as atribuições,
+reatribuições, cancelamentos, disponibilizações e decisões de saldo. Uma nova
+data ou um cancelamento pode aplicar-se ao saldo reaberto após uma retirada
+legítima de material.
+
+A revisão aditiva `ddn_0035` permite a compensação física integral já
+prevista quando o desconto corresponde à quantidade libertada e comprovada
+no mesmo registo de stock. Continuam a aplicar-se a conferência da posição,
+os relógios, a quantidade integral e os bloqueios sobre outros compromissos.
+Ajustes genéricos continuam sujeitos ao bloqueio de reposição do material
+comprometido. Movimentos que impeçam demonstrar a origem exata conservam
+o bloqueio da compensação. Após a
+atualização, reaplicar os privilégios runtime com a conta de manutenção,
+incluindo a função de consulta da libertação comprovada.

@@ -231,7 +231,7 @@ def test_legacy_allocation_migrates_without_fake_movements(restricted_web,pg_dat
         ambiguous,_,_=allocated(db,admin,2,load='CARGA-AMBÍGUA')
     folder=tmp_path/'antes'
     reconciled(owner,pg_databases,folder)
-    assert apply_upgrade(owner,folder)['revision']=='ddn_0034'
+    assert apply_upgrade(owner,folder)['revision']=='ddn_0035'
     with owner.begin() as conn:
         grant_runtime(conn,role,True)
     with runtime.connect() as conn:
@@ -258,7 +258,7 @@ def test_discounted_legacy_commercial_proof_preserves_commitment(restricted_web,
         historical_resolution=db.get(StockIncident,case).resolved_at
     folder=tmp_path/'legada'
     reconciled(owner,pg_databases,folder)
-    assert apply_upgrade(owner,folder)['revision']=='ddn_0034'
+    assert apply_upgrade(owner,folder)['revision']=='ddn_0035'
     with owner.begin() as conn:
         grant_runtime(conn,role,True)
     with Session(runtime) as db:

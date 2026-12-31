@@ -158,7 +158,7 @@ def read_data(connection):
     if missing & CONTAINER_TABLES:
         commercial_revisions = {'ddn_0026_cosmo_opening'} if has_opening else {'ddn_0024', 'ddn_0025', 'ddn_0026'}
     else:
-        commercial_revisions = ({'ddn_0027'} if missing & RECEIPT_CORRECTION_TABLES else ({'ddn_0028'} if old_allocations else ({'ddn_0029'} if missing & RECEIPT_PROOF_TABLES else ({'ddn_0030'} if missing & IBERBAG_DISPATCH_TABLES else ({'ddn_0031','ddn_0032','ddn_0033'} if missing & IBERBAG_ALLOCATION_TABLES else {REVISION}))))) if has_opening else {'ddn_0026_iberbag_containers'}
+        commercial_revisions = ({'ddn_0027'} if missing & RECEIPT_CORRECTION_TABLES else ({'ddn_0028'} if old_allocations else ({'ddn_0029'} if missing & RECEIPT_PROOF_TABLES else ({'ddn_0030'} if missing & IBERBAG_DISPATCH_TABLES else ({'ddn_0031','ddn_0032','ddn_0033'} if missing & IBERBAG_ALLOCATION_TABLES else {'ddn_0034',REVISION}))))) if has_opening else {'ddn_0026_iberbag_containers'}
     if old_commercial:
         commercial_revisions = {'ddn_0022'}
     elif old_receipts:
@@ -247,13 +247,13 @@ def read_data(connection):
         if any(result[n] for n in PACKING_TABLES-{'physical_staging_areas'}):raise ValueError('Livros PACKING sem catálogo físico; não reconstruir presenças.')
         result['physical_staging_areas']=[dict(id=1,warehouse_id=1,label='Zona de preparação')]
     from .iberbag_loading import validate_snapshot as validate_iberbag_dispatch
-    complete_dispatch = 'alembic_version' in names and versions in (frozenset({'ddn_0032'}),frozenset({'ddn_0033'}),frozenset({REVISION}))
+    complete_dispatch = 'alembic_version' in names and versions in (frozenset({'ddn_0032'}),frozenset({'ddn_0033'}),frozenset({'ddn_0034'}),frozenset({REVISION}))
     validate_iberbag_dispatch(result, strict=complete_dispatch)
-    if 'alembic_version' in names and versions in (frozenset({'ddn_0033'}),frozenset({REVISION})):
-        from .commercial_history import validate_history
-        validate_history(result)
     from .iberbag_allocations import validate_snapshot as validate_allocations
     validate_allocations(result)
+    if 'alembic_version' in names and versions in (frozenset({'ddn_0033'}),frozenset({'ddn_0034'}),frozenset({REVISION})):
+        from .commercial_history import validate_history
+        validate_history(result)
     from .iberbag_discount_proofs import validate_snapshot as validate_discount_proofs
     validate_discount_proofs(result)
     from .receipt_corrections import validate_snapshot as validate_receipt_corrections

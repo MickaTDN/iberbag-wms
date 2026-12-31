@@ -376,17 +376,19 @@ def invalidate_group_counts(db,allocation):
 
 
 @operation
-def record_collection(db,actor,allocation_id,reason):
+def record_collection(db,actor,allocation_id,reason,*,key=None,data=None,digest=None):
     if actor.role!='admin':raise ReceivingError('Só Administrador pode registar a resolução física.',403)
     reason=required_note(reason,'Comprovação da recolha integral')
     item=db.get(PendingAllocation,allocation_id)
     if not item:raise ReceivingError('Atribuição inexistente.',404)
+    from . import iberbag_allocations
+    if iberbag_allocations.available(db):
+        submission = {**(data or {}), 'kind':'collect', 'reason':reason}
+        iberbag_allocations.confirm.__wrapped__(db,actor,allocation_id,key,submission,digest)
+        return allocation_id
     if db.get(AllocationCollection,allocation_id):return allocation_id
     from .receipt_corrections import require_line_clear
     require_line_clear(db, item.receipt_line_id)
-    from .iberbag_allocations import available, collect_legacy_entry_point
-    if available(db):
-        return collect_legacy_entry_point(db, actor, item, reason)
     db.add(AllocationCollection(allocation_id=allocation_id,reason=reason,actor=actor.username))
     invalidate_group_counts(db,item)
     db.add(Audit(username=actor.username,action='RECOLHA_PENDENTE',details=f'Atribuição {allocation_id}; {reason}; sem movimento de stock.'))

@@ -305,7 +305,8 @@ def test_verified_upgrade_rejects_legacy_collection_without_release(restricted_w
 
 
 def test_collected_pending_allocation_remains_committed_on_head(restricted_web):
-    from iberbag import commercial
+    from iberbag import commercial, iberbag_allocations
+    from iberbag.database import User
 
     _,_,runtime,_,users,_=restricted_web
     admin,operator=users['admin'][0],users['operador'][0]
@@ -314,7 +315,10 @@ def test_collected_pending_allocation_remains_committed_on_head(restricted_web):
         confirm(db,admin,order)
         receipt,(line,)=receive(db,admin,[('ART','L1','3')])
         allocation=commercial.allocations(db,receipt)[0][0]
-        commercial.record_collection(db,admin,allocation.id,'Recolha do pendente conferida')
+        data=dict(kind='collect',source='Chão',source_pending=allocation.pending_id,
+                  quantity=allocation.quantidade,reason='Recolha do pendente conferida')
+        _,_,digest=iberbag_allocations.review(db,db.get(User,admin),allocation.id,data)
+        commercial.record_collection(db,admin,allocation.id,data['reason'],key=token_hex(16),data=data,digest=digest)
         stock=put(db,operator,line)
     ident, places=inventory(runtime,operator)
     count(runtime,operator,places['Chão'],[('ART','L1','ENTRADA-FICT','2')])

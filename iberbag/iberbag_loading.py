@@ -17,7 +17,7 @@ def available(db):
         schema = inspect(db.connection())
         present = schema.has_table('iberbag_loading_events')
         if not present and schema.has_table('alembic_version') and db.scalar(text(
-            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0031','ddn_0032','ddn_0033','ddn_0034')"
+            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0031','ddn_0032','ddn_0033','ddn_0034','ddn_0035')"
         )):
             raise ReceivingError('A base está sem o livro obrigatório de saídas Iberbag.', 503)
         db.info['iberbag_loading'] = present
@@ -245,6 +245,51 @@ def verify_pick_incident(db, actor, order_id, incident_id, expected_clock, ident
     return proof.id
 
 
+def validate_pending_history(data, pending, valid_actor):
+    """Replay receipts, commercial transfers and balance decisions at their recorded times."""
+    from collections import Counter
+
+    balances = Counter()
+    cancelled = set()
+    last_decision = {}
+    journal = []
+    for row in data['pending_allocations']:
+        if row['context_id']==1:
+            journal.append((row['created_at'],0,row['id'],row))
+    for row in data.get('iberbag_allocation_events',()):
+        if row['kind'] in ('reassign','hold','release'):
+            journal.append((row['created_at'],1,row['id'],row))
+    for row in data['iberbag_pending_decisions']:
+        journal.append((row['created_at'],2,row['id'],row))
+
+    def change(ident, delta, when):
+        source = pending.get(ident)
+        if (not source or source['context_id']!=1 or when<source['created_at']
+                or (delta>0 and ident in cancelled) or not 0<=balances[ident]+delta<=source['quantidade']):
+            raise ValueError('Evento comercial Iberbag divergente do saldo e da origem do pendente.')
+        balances[ident] += delta
+
+    for when, book, _, event in sorted(journal):
+        if book==0:
+            change(event['pending_id'],event['quantidade'],when)
+        elif book==1:
+            if event['source_pending'] is not None:
+                change(event['source_pending'],-event['quantity'],when)
+            if event['kind']=='reassign':
+                change(event['target_pending'],event['quantity'],when)
+        else:
+            ident,kind = event['pending_id'],event['kind']
+            source = pending.get(ident)
+            if (not valid_actor(event) or not source or source['context_id']!=1 or ident in cancelled
+                    or when<source['created_at'] or kind not in ('date','cancel')
+                    or (event['loading_date'] is not None)!=(kind=='date')
+                    or balances[ident]>=source['quantidade'] or event['id']<=last_decision.get(ident,0)):
+                raise ValueError('Decisão do pendente Iberbag divergente do saldo e da origem.')
+            last_decision[ident] = event['id']
+            if kind=='cancel':
+                cancelled.add(ident)
+
+
 def validate_snapshot(data, *, strict=False):
     """Check that the commercial books restore against their immutable source rows."""
     users = {row['id'] for row in data['users']}
@@ -269,27 +314,10 @@ def validate_snapshot(data, *, strict=False):
             raise ValueError('Referência de saída Iberbag divergente do livro de numeração.')
         codes.add(code)
         number_history[issued['order_id']]=issued
-    allocations = {}
-    for entry in data['pending_allocations']:
-        allocations.setdefault(entry['pending_id'], []).append(entry)
-    cancelled = set()
-
     def valid_actor(row):
         return row['context_id']==1 and row['actor_id'] in users and bool(row['reason'].strip())
 
-    for event in sorted(data['iberbag_pending_decisions'],key=lambda row:row['id']):
-        ident = event['pending_id']
-        source = pending.get(ident)
-        kind = event['kind']
-        issued = allocations.get(ident,[])
-        if (not valid_actor(event) or not source or source['context_id']!=1 or ident in cancelled
-                or event['created_at']<source['created_at'] or kind not in ('date','cancel')
-                or (event['loading_date'] is not None)!=(kind=='date')
-                or sum(a['quantidade'] for a in issued if a['created_at']<=event['created_at'])>=source['quantidade']
-                or (kind=='cancel' and any(a['created_at']>event['created_at'] for a in issued))):
-            raise ValueError('Decisão do pendente Iberbag divergente do saldo e da origem.')
-        if kind=='cancel':
-            cancelled.add(ident)
+    validate_pending_history(data,pending,valid_actor)
 
     grouped_picks = {}
     for pick in picks.values():

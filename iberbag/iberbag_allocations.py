@@ -1,6 +1,7 @@
 """Physical locations and office decisions for Iberbag material excluded from free stock."""
 from collections import Counter, defaultdict
 import json
+import re
 from sqlalchemy import func, inspect, select, text
 
 from . import commercial, iberbag_loading
@@ -25,7 +26,7 @@ def available(db):
         connection = db.connection()
         found = inspect(connection).has_table(IberbagAllocationEvent.__tablename__)
         if not found and inspect(connection).has_table('alembic_version') and db.scalar(text(
-            "SELECT count(*) FROM alembic_version WHERE version_num='ddn_0034'"
+            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0034','ddn_0035')"
         )):
             raise ReceivingError('A base está sem o livro obrigatório de atribuições físicas.', 503)
         db.info['iberbag_allocations_available'] = found
@@ -124,7 +125,12 @@ def reviewed(db, actor, allocation_id, values):
     revision = dict(previous_id=view['history'][-1].id if view['history'] else 0,
                     source_clock=clock(db, values['source']), target_clock=clock(db, values['destination']))
     options = view['options'] if values['kind']=='reassign' else []
-    digest = fingerprint([allocation_id, actor.id, values, revision, view['positions'], view['occurrences'], options])
+    payload = [allocation_id, actor.id, values, revision, view['positions'], view['occurrences'], options]
+    if values['kind']=='collect' and values['source_pending'] is not None:
+        pending_id = values['source_pending']
+        decision = iberbag_loading.pending_decisions(db,[pending_id]).get(pending_id)
+        payload.append((view['orders'].get(pending_id),decision.id if decision else None))
+    digest = fingerprint(payload)
     return view, revision, digest
 
 
@@ -134,7 +140,7 @@ def review(db, actor, allocation_id, data):
     return view, values, digest
 
 
-def apply(db, actor, allocation_id, key, values, digest):
+def _apply(db, actor, allocation_id, key, values, digest):
     key = request_key(key)
     prior = db.scalar(select(IberbagAllocationEvent).where(IberbagAllocationEvent.request_key==key))
     if prior:
@@ -161,27 +167,9 @@ def apply(db, actor, allocation_id, key, values, digest):
 def confirm(db, actor, allocation_id, key, data, digest):
     if not available(db):
         raise ReceivingError('Operação exclusiva de Iberbag/Ovar.', 403)
-    return apply(db, actor, allocation_id, key, fields(db, actor, data), digest)
-
-
-def collect_legacy_entry_point(db, actor, allocation, reason):
-    """Keep the old full-collection command for a single unchanged position."""
-    from hashlib import sha256
-    key = sha256(f'allocation-collection:{allocation.id}'.encode()).hexdigest()[:32]
-    prior = db.scalar(select(IberbagAllocationEvent).where(IberbagAllocationEvent.request_key==key))
-    if prior:
-        if prior.actor_id != actor.id or prior.reason != reason:
-            raise ReceivingError('Já existe outra prova de recolha para esta atribuição.')
-        return allocation.id
-    located = positions(db, allocation.id)
-    if len(located)!=1 or not located[0]['local'] or located[0]['pending_id'] is None:
-        raise ReceivingError('Rever a posição e a atribuição no detalhe comercial antes da recolha.')
-    position = located[0]
-    data = dict(kind='collect', source=position['local'], source_pending=position['pending_id'],
-                quantity=position['units'], reason=reason)
-    _, values, digest = review(db, actor, allocation.id, data)
-    apply(db, actor, allocation.id, key, values, digest)
-    return allocation.id
+    if not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest):
+        raise ReceivingError('Rever e reconciliar a posição. A confirmação exige o digest da revisão apresentada.')
+    return _apply(db, actor, allocation_id, key, fields(db, actor, data), digest)
 
 
 def validate_snapshot(data):

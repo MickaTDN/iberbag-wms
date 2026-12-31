@@ -167,11 +167,23 @@ def protect_reservations(db,artigo,lote):
     if busy: raise InventoryError(f'Ajuste bloqueado pela reserva do pedido #{busy}. Cancelar/resolver administrativamente primeiro.')
 
 
-def open_preparations(db,row,except_order=None):
+def released_compensation(db,row,order):
+    if order is None or context_id(db)!=1:
+        return False
+    if 'iberbag_released_compensation' not in db.info:
+        db.info['iberbag_released_compensation']=bool(db.scalar(text(
+            "SELECT to_regprocedure('ddn_iberbag_released_compensation(integer,text,text,text,text,boolean,integer,integer)')"
+        )))
+    return db.info['iberbag_released_compensation'] and db.scalar(select(func.ddn_iberbag_released_compensation(
+        order,row['scope'].local,row['artigo'],row['lote'],row['carga'],row['stacked'],row['delta'],None
+    )))
+
+
+def open_preparations(db,row,except_order=None,*,released=False):
     from .iberbag_loading import stabilized
     if stabilized(db) and db.scalar(select(func.ddn_iberbag_committed(
         row['artigo'],row['lote'],row['carga'],row['stacked'],except_order
-    ))):
+    ))) and not released:
         return True
     query=select(DispatchOrder.id).join(DispatchDocument,DispatchDocument.order_id==DispatchOrder.id).join(DispatchLine).join(DispatchPick).outerjoin(
         PreparationCompletion,PreparationCompletion.order_id==DispatchOrder.id).outerjoin(
@@ -243,15 +255,16 @@ def approve_inventory(db,actor,inventory_id,reason,compensate_order=None):
         validate(db, row['stacked'], row['scope'].local)
         protect_reservations(db,row['artigo'],row['lote'])
         if row['delta']>0:
+            released = released_compensation(db,row,compensate_order)
             has_pairs=db.scalar(select(Stock.id).where(Stock.artigo==row['artigo'],Stock.lote==row['lote'],Stock.carga==row['carga'],Stock.stacked.is_(True)).limit(1))
             if row['stacked'] or has_pairs:
                 evidence=db.scalar(select(Putaway.id).join(ReceiptLine).join(Receipt).where(
                     Putaway.status=='confirmed',Putaway.stacked==row['stacked'],ReceiptLine.artigo==row['artigo'],
                     ReceiptLine.lote==row['lote'],Receipt.code==row['carga']).limit(1))
-                if not evidence:
+                if not evidence and not released:
                     raise InventoryError('Não converter o tipo por ajuste. Tipo original não comprovado na arrumação.')
             from .commercial import outstanding_group
-            if outstanding_group(db,row['artigo'],row['lote'],row['carga']):
+            if not released and outstanding_group(db,row['artigo'],row['lote'],row['carga']):
                 raise InventoryError('Há paletes carregadas contabilisticamente para clientes a aguardar recolha. Não repor como stock livre.')
             lote, artigo = row['lote'], row['artigo']
             proposed = proposed_articles.setdefault(lote, artigo)
@@ -280,7 +293,7 @@ def approve_inventory(db,actor,inventory_id,reason,compensate_order=None):
             if not is_floor(location.codigo):
                 try: validate_location(db,location.codigo)
                 except WarehouseError as error: raise InventoryError(str(error)) from error
-            if open_preparations(db,row,compensate_order):
+            if open_preparations(db,row,compensate_order,released=released):
                 raise InventoryError('Há uma preparação impressa por reconciliar ou o grupo continua comprometido comercialmente.')
         if not 0<=row['after']<=MAX_INT: raise InventoryError('Quantidade fora do limite técnico.')
     from .physical_locations import inventory_hold,inventory_commit

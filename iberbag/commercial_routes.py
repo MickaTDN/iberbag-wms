@@ -130,7 +130,8 @@ def discount_confirm(kind:str,ident:int,request:Request,data:dict=Depends(receiv
 def collection(ident:int,request:Request,data:dict=Depends(receiving_form),db:Session=Depends(database)):
     user,sess=form_actor(request,db,data,require_admin=True)
     try:
-        service.record_collection(db,user.id,ident,data.get('reason'))
+        service.record_collection(db,user.id,ident,data.get('reason'),key=data.get('request_key'),
+                                  data=data,digest=data.get('digest'))
         return redirect('/pending/allocations')
     except ReceivingError as error:return failure(request,user,sess,error)
 

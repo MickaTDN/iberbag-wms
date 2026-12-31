@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 import json
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 
 
 def check_database_history(connection):
@@ -10,7 +10,7 @@ def check_database_history(connection):
     from .database import Base
 
     fields = {
-        'dispatch_orders': 'id status confirmed_at',
+        'dispatch_orders': 'id status confirmed_at office',
         'dispatch_lines': 'id order_id artigo lote stacked',
         'dispatch_picks': 'id line_id carga local stock_id quantidade',
         'dispatch_documents': 'order_id stock_versions',
@@ -18,7 +18,7 @@ def check_database_history(connection):
         'customer_pending': 'id line_id',
         'receipts': 'id code',
         'receipt_lines': 'id receipt_id artigo lote',
-        'stock_adjustments': 'id inventory_id artigo lote carga local stacked delta after actor created_at',
+        'stock_adjustments': 'id inventory_id stock_id artigo lote carga local stacked delta after actor created_at',
         'preparation_compensations': 'order_id inventory_id actor created_at',
         'physical_inventories': 'id status applied_by',
         'inventory_scopes': 'id inventory_id local clock counted',
@@ -30,6 +30,12 @@ def check_database_history(connection):
         'physical_location_access': 'context_id physical_id',
         'physical_sharing_reviews': 'id confirmed_at',
     }
+    if inspect(connection).has_table('iberbag_allocation_events'):
+        fields.update(
+            iberbag_allocation_events='kind credited_stock_id source quantity created_at',
+            stock_transfers='source_stock_id status confirmed_at quantidade',
+            receipt_corrections='stock_id kind quantity created_at',
+        )
     data = {}
     for name, names in fields.items():
         table = Base.metadata.tables[name]
@@ -41,12 +47,14 @@ def check_database_history(connection):
             query = query.where(table.c.context_id == 1)
         if name == 'physical_location_events':
             query = query.where(table.c.kind.in_(('dispatch_pending','dispatch_release')))
+        if name == 'iberbag_allocation_events':
+            query = query.where(table.c.kind=='release')
         data[name] = connection.execute(query).mappings().all()
     validate_history(data)
 
 
 def iberbag_rows(data, name):
-    return (row for row in data[name] if row['context_id']==1)
+    return (row for row in data.get(name,()) if row['context_id']==1)
 
 
 def validate_history(data):
@@ -79,21 +87,78 @@ def validate_commitments(data, orders, lines, picks):
     credits=defaultdict(list)
     for row in iberbag_rows(data,'stock_adjustments'):
         credits[row['inventory_id']].append(row)
-    compensated=validated_compensations(data,plan,credits)
+    compensated=validated_compensations(data,orders,plan,credits)
+    by_inventory={proof['inventory_id']:order for order,proof in compensated.items()}
+    releases, reductions = release_movements(data)
+    ineligible = {
+        event['order_id'] for event in iberbag_rows(data,'iberbag_loading_events')
+        if event['kind'] in ('loaded','reopened')
+    }
+    ineligible.update(lines[picks[event['pick_id']]['line_id']]['order_id']
+                      for event in iberbag_rows(data,'iberbag_pick_collections'))
+    ineligible.update(lines[row['line_id']]['order_id'] for row in pending.values())
+    stock_picks = defaultdict(list)
+    for pick in picks.values():
+        order = orders.get(lines[pick['line_id']]['order_id'])
+        if order:
+            stock_picks[pick['stock_id']].append((order,pick['quantidade']))
     for group in credits.values():
         for row in group:
             if row['delta']<=0:
                 continue
             key=(row['artigo'],row['lote'],row['carga'],row['stacked'])
             for order, start in historical.get(key,()):
-                proof=compensated.get(order)
-                if (start is None or start<=row['created_at']) and not (proof and (
-                    proof['inventory_id']==row['inventory_id'] or proof['created_at']<=row['created_at']
+                if start is not None and start>row['created_at']:
+                    continue
+                compensation_order = by_inventory.get(row['inventory_id'])
+                if (order is None and compensation_order not in ineligible and restored_release(
+                    row,orders.get(compensation_order),releases,reductions,stock_picks,compensated
                 )):
+                    continue
+                proof=compensated.get(order)
+                if not proof or (proof['inventory_id']!=row['inventory_id'] and proof['created_at']>row['created_at']):
                     raise ValueError(f'Ajuste Iberbag #{row["id"]} sem reconciliação do compromisso comercial.')
 
 
-def validated_compensations(data, plan, credits):
+def release_movements(data):
+    releases, reductions = defaultdict(list), defaultdict(list)
+    for row in iberbag_rows(data,'iberbag_allocation_events'):
+        if row['kind']=='release':
+            releases[row['credited_stock_id']].append((row['created_at'],row['source'],row['quantity']))
+    if releases:
+        for row in iberbag_rows(data,'stock_transfers'):
+            if row['status']=='confirmed':
+                reductions[row['source_stock_id']].append((row['confirmed_at'],row['quantidade']))
+        for row in iberbag_rows(data,'stock_adjustments'):
+            if row['delta']<0:
+                reductions[row['stock_id']].append((row['created_at'],-row['delta']))
+        for row in iberbag_rows(data,'receipt_corrections'):
+            if row['kind'] in ('identity','decrease') and row['stock_id'] is not None:
+                reductions[row['stock_id']].append((row['created_at'],row['quantity']))
+    return releases,reductions
+
+
+def restored_release(row, order, releases, reductions, stock_picks, compensated):
+    """Conservative credit bound at the discount, limited to its immutable stock row."""
+    if not order or not order['office'] or not order['confirmed_at']:
+        return False
+    stock = row['stock_id']
+    ordered = order['confirmed_at']
+    events = [(when,qty) for when,local,qty in releases[stock] if local==row['local'] and when<ordered]
+    if not events or sum(qty for pick_order,qty in stock_picks[stock] if pick_order['id']==order['id'])!=row['delta']:
+        return False
+    first = min(when for when,_ in events)
+    spent = sum(qty for when,qty in reductions[stock] if when is not None and first<=when<=ordered)
+    for prior, qty in stock_picks[stock]:
+        if prior['id']==order['id'] or not prior['confirmed_at'] or not first<=prior['confirmed_at']<=ordered:
+            continue
+        proof = compensated.get(prior['id'])
+        if not proof or proof['created_at']>=ordered:
+            spent += qty
+    return sum(qty for _,qty in events)-spent>=row['delta']
+
+
+def validated_compensations(data, orders, plan, credits):
     docs={row['order_id']:row for row in iberbag_rows(data,'dispatch_documents')}
     inventory={row['id']:row for row in iberbag_rows(data,'physical_inventories')}
     scopes={(row['inventory_id'],row['local']):row for row in iberbag_rows(data,'inventory_scopes')}
@@ -106,7 +171,9 @@ def validated_compensations(data, plan, credits):
         expected=plan.get(order)
         docket=docs.get(order)
         used=inventory.get(ident)
-        if not expected or not docket or not used or used['status']!='applied' or used['applied_by']!=proof['actor']:
+        confirmed_at = orders.get(order,{}).get('confirmed_at')
+        if (not expected or not docket or not used or used['status']!='applied' or used['applied_by']!=proof['actor']
+                or (confirmed_at is not None and proof['created_at']<confirmed_at)):
             raise ValueError(f'Compensação Iberbag #{order} sem inventário aprovado e documento de origem.')
         versions=json.loads(docket['stock_versions'])
         actual=Counter()

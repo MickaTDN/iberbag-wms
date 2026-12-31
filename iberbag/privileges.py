@@ -52,7 +52,7 @@ def validate_runtime(connection, role=None):
         raise ValueError('Conta web não pode ser owner de objetos, mesmo fora do esquema corrente.')
     schema = connection.scalar(text('SELECT current_schema()'))
     missing_new_book = IBERBAG_PHASE_2B_BOOKS - set(inspect(connection).get_table_names())
-    if missing_new_book and connection.scalar(text("SELECT count(*) FROM alembic_version WHERE version_num='ddn_0034'")):
+    if missing_new_book and connection.scalar(text("SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0034','ddn_0035')")):
         raise ValueError('A base está sem os livros obrigatórios de reconciliação comercial.')
     quote = connection.dialect.identifier_preparer.quote
     # Check effective privileges, including PUBLIC and grants external to this
@@ -109,7 +109,8 @@ def grant_runtime(connection, role, apply=False):
     if connection.scalar(text("SELECT to_regprocedure('ddn_receipt_count_clock(integer,text,integer)')")):
         statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.ddn_receipt_count_clock(integer,text,integer) TO {q(role)}')
     for function in ('ddn_iberbag_committed(text,text,text,boolean,integer)', 'ddn_iberbag_number_taken(text)',
-                     'ddn_iberbag_pending_balance(integer,integer)', 'ddn_iberbag_allocation_positions(integer)'):
+                     'ddn_iberbag_pending_balance(integer,integer)', 'ddn_iberbag_allocation_positions(integer)',
+                     'ddn_iberbag_released_compensation(integer,text,text,text,text,boolean,integer,integer)'):
         if connection.scalar(text("SELECT to_regprocedure(:function)"), {'function':function}):
             statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.{function} TO {q(role)}')
     if apply:

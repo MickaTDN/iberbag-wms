@@ -131,6 +131,7 @@ def pending_order(db, admin, ref, article, *, lot='', when=date(2027,3,4)):
     return ident
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_pending_priority_and_manual_conflicts(restricted_web):
     _, owner, engine, _, users, _ = restricted_web
     admin=users['admin'][0]

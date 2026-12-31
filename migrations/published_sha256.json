@@ -34,5 +34,7 @@
   "migrations/versions/ddn_0030_receipt_residuals.py": "804c0a76c9ed50ed328e66c1b602f718dd2edca98909372ee2d818b89028b547",
   "migrations/versions/ddn_0030_receipt_residuals.sql": "bb54bed9c2b297a26810cb752d1db2a835e34e1fd196fc983cbe6a5c920bbb12",
   "migrations/versions/ddn_0031_iberbag_dispatch.py": "c52e957db676dcba750a5b1abfe0d0cc6191dae9adb65723ea61c4dd7bbfdeca",
-  "migrations/versions/ddn_0031_iberbag_dispatch.sql": "41353cb1d129b6e592a1f91fe2a212c99691d746ff9833ee45e376f8e0b25d8e"
+  "migrations/versions/ddn_0031_iberbag_dispatch.sql": "41353cb1d129b6e592a1f91fe2a212c99691d746ff9833ee45e376f8e0b25d8e",
+  "migrations/versions/ddn_0032_iberbag_dispatch_stabilization.py": "887added50106747e32e504791fa50a7faa73c690fb76d5d2dcf83bb58234eab",
+  "migrations/versions/ddn_0032_iberbag_dispatch_stabilization.sql": "54feb56f8a84d690ae501de733a5e960d08a4c9f215880795730653b4ee65f5a"
 }

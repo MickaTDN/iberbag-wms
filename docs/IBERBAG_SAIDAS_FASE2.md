@@ -47,3 +47,30 @@ substituição de lote, a expedição parcial com decisão sobre faltas físicas
 revisão de Excel já confirmado. O circuito conserva o bloqueio nesses casos.
 A ordem física do percurso Mercadona depende da configuração aprovada do
 armazém. Mantêm-se a ordem de destinos configurada e o PDF A4 único.
+
+## Estabilização da Fase 2A
+
+A revisão aditiva `ddn_0032` mantém o compromisso comercial após a recolha,
+a libertação da estante ou a reabertura do carregamento. Uma palete contada
+no Chão ou noutra posição com a identidade de um grupo ainda comprometido
+continua indisponível. A compensação previamente suportada exige contagem
+atual e correspondência com todos os grupos originais. A proteção por
+artigo, lote, carga e tipo conserva os restantes grupos operacionais.
+Material sem prova comercial específica mantém o bloqueio.
+
+Uma nova confirmação de preparação Iberbag exige os dados administrativos
+do próprio rascunho, a pré-visualização e a emissão do número anual. O
+autor pode completar um rascunho histórico no mesmo pedido. O histórico
+desconhecido conserva a data por confirmar. A sequência trata YY-NNN e
+YY/NNN como equivalentes quando são referências oficiais e conserva a grafia
+original. Pendentes permite pesquisar a referência original e a emitida.
+
+Uma ocorrência resolvida permanece no histórico. Uma nova ocorrência
+usa o saldo de faltas ainda abertas. Material recolhido pode voltar a
+ter divergência após reabertura, ficando bloqueado enquanto a prova
+depender de um circuito comercial ainda pendente.
+
+A recolha numa estante partilhada exige o evento de libertação correspondente
+na mesma transação. A atualização e o restauro verificado recusam históricos
+inconsistentes na revisão estabilizada. Conservar o backup anterior para
+reconciliação quando a atualização detetar uma divergência.

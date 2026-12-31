@@ -36,10 +36,14 @@ def issue(db, actor, order, issued_at):
     start=last+1 if last is not None else seed.first_number
     for value in range(start,1000):
         reference=f'{year%100:02d}/{value:03d}'
-        if not db.scalar(select(orders.c.id).where(orders.c.context_id.in_(contexts),orders.c.id!=order.id,
-                                                   orders.c.reference==reference).limit(1)) and not db.scalar(select(
-            IberbagDispatchNumber.id).where(IberbagDispatchNumber.reference==reference)
-        ):
+        if iberbag_loading.stabilized(db):
+            taken=db.scalar(select(func.ddn_iberbag_number_taken(reference)))
+        else:
+            taken=db.scalar(select(orders.c.id).where(orders.c.context_id.in_(contexts),orders.c.id!=order.id,
+                                                      orders.c.reference==reference).limit(1)) or db.scalar(select(
+                IberbagDispatchNumber.id).where(IberbagDispatchNumber.reference==reference)
+            )
+        if not taken:
             db.add(IberbagDispatchNumber(order_id=order.id,year=year,number=value,reference=reference,
                     customer_reference=order.reference,actor_id=actor.id,reason='Emissão da saída revista.',created_at=issued_at))
             db.flush()

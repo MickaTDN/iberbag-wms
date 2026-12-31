@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from .app import database,identity,render,context,redirect
 from .receiving_routes import receiving_form,form_actor,failure,integer
-from .database import MercadonaDestination,AllocationCollection,IncompleteComposition
+from .database import MercadonaDestination,AllocationCollection,IncompleteComposition,IberbagDispatchNumber
 from . import commercial as service, iberbag_loading
 from .receiving import ReceivingError
 
@@ -22,6 +22,9 @@ def pending(request:Request,page:int=1,customer:str='',lote:str='',reference:str
     phase_two=iberbag_loading.available(db)
     pending_rows=service.pending_rows(db,include_date=phase_two)
     decisions=iberbag_loading.pending_decisions(db,[item.id for item,*_ in pending_rows])
+    order_ids={order.id for _,_,order,_ in pending_rows}
+    numbers={row.order_id:row for row in db.scalars(select(IberbagDispatchNumber).where(
+        IberbagDispatchNumber.order_id.in_(order_ids)))} if phase_two and order_ids else {}
     for item,line,order,info in pending_rows:
         done=service.satisfied(db,item.id)
         decision=decisions.get(item.id)
@@ -30,10 +33,12 @@ def pending(request:Request,page:int=1,customer:str='',lote:str='',reference:str
         balance=0 if cancelled else item.quantidade-done
         if customer and customer.casefold() not in info.customer.casefold():continue
         if lote and lote!=line.lote:continue
-        if reference and reference.casefold() not in order.reference.casefold():continue
+        issued=numbers.get(order.id)
+        original=issued.customer_reference if issued else order.reference
+        if reference and not any(reference.casefold() in ref.casefold() for ref in (original,order.reference)):continue
         if state=='open' and balance==0:continue
         rows.append(dict(item=item,line=line,order=order,info=info,done=done,balance=balance,decision=decision,
-                         cancelled=cancelled,loading_date=loading_date,key=secrets.token_hex(16)))
+                         cancelled=cancelled,loading_date=loading_date,original_reference=original,key=secrets.token_hex(16)))
     total_pages=max(1,(len(rows)+49)//50);page=max(1,min(page,total_pages))
     return render(request,'customer_pending.html',context(request,user,sess,rows=rows[(page-1)*50:page*50],
         page=page,total_pages=total_pages,customer=customer,lote=lote,reference=reference,state=state,phase_two=phase_two))

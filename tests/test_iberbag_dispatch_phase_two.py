@@ -254,10 +254,11 @@ def test_mercadona_excel_revises_same_draft_then_archives_single_document(restri
 
 
 def test_uncollected_dispatch_can_only_be_compensated_with_physical_inventory(restricted_web):
+    from fastapi.testclient import TestClient
     from iberbag.database import PreparationCompensation
     from test_etapa6 import approve, count, inventory, submit
 
-    _,owner,runtime,_,users,_=restricted_web
+    app,owner,runtime,_,users,tokens=restricted_web
     admin,operator=users['admin'][0],users['operador'][0]
     activate(owner,admin,'A101')
     with Session(runtime) as db:
@@ -283,3 +284,8 @@ def test_uncollected_dispatch_can_only_be_compensated_with_physical_inventory(re
         pick=dispatching.picks(db,order)[0]
         with pytest.raises(receiving.ReceivingError,match='não aceita novas recolhas'):
             loading.collect_pick(db,operator,order,pick.id,'A palete ficou no armazém')
+    with TestClient(app) as client:
+        client.cookies.set('wms_session',tokens['admin'][0])
+        page=client.get(f'/dispatches/{order}')
+        assert page.status_code==200 and 'Preparação compensada' in page.text
+        assert 'Registar recolha' not in page.text and 'Comunicar falta após impressão' not in page.text

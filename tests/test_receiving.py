@@ -20,11 +20,11 @@ from test_transfer import pg_databases, docker_client
 
 
 @pytest.fixture
-def warehouse(pg_databases):
+def warehouse(pg_databases, request):
     engine = pg_databases(restricted=True)
     with engine.begin() as conn:
         cfg = config(); cfg.attributes['connection'] = conn
-        command.upgrade(cfg, 'head')
+        command.upgrade(cfg, getattr(request, 'param', 'head'))
     accounts = {}
     with Session(engine) as db:
         seed_warehouse_layout(db)

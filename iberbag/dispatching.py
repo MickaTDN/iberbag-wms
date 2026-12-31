@@ -282,9 +282,9 @@ def confirm_preparation(db, actor, order_id, *, preview_digest=None):
     commercial=context(db,order_id)
     from .stacked import enabled
     from . import iberbag_loading
-    phase_two = bool(commercial) and iberbag_loading.available(db)
+    phase_two = iberbag_loading.stabilized(db) or (bool(commercial) and iberbag_loading.available(db))
     if phase_two:
-        if commercial.loading_date is None:
+        if commercial is None or commercial.loading_date is None:
             raise DispatchError('Confirmar a data de carregamento no rascunho.')
         if preview_digest != preparation_digest(db,order):
             raise DispatchError('A confirmação exige a pré-visualização atual da preparação.')

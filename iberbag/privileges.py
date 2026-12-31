@@ -102,6 +102,9 @@ def grant_runtime(connection, role, apply=False):
         statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.ddn_receipt_transferred_origin(integer,integer,integer) TO {q(role)}')
     if connection.scalar(text("SELECT to_regprocedure('ddn_receipt_count_clock(integer,text,integer)')")):
         statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.ddn_receipt_count_clock(integer,text,integer) TO {q(role)}')
+    for function in ('ddn_iberbag_committed(text,text,text,boolean,integer)', 'ddn_iberbag_number_taken(text)'):
+        if connection.scalar(text("SELECT to_regprocedure(:function)"), {'function':function}):
+            statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.{function} TO {q(role)}')
     if apply:
         for statement in statements: connection.execute(text(statement))
         validate_runtime(connection, role)

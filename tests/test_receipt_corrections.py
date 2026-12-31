@@ -183,6 +183,7 @@ def test_correction_respects_allocations_and_can_match_only_new_balance(restrict
         assert db.get(ReceiptDocument,receipt).pdf==original_pdf
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_reservation_and_expedition_protected(restricted_web):
     _, _, engine, _, users, _ = restricted_web
     admin=users['admin'][0]
@@ -326,7 +327,7 @@ def test_upgrade_preserves_old_receipt_and_encrypted_restore_reconciles_revision
     backup.backup(engine,pre,runner=docker_client,passphrase=BACKUP_PASSWORD)
     old_target=pg_databases(restricted=True)
     assert backup.restore(old_target,pre,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,pre)['revision']==REVISION=='ddn_0031'
+    assert apply_upgrade(engine,pre)['revision']==REVISION=='ddn_0032'
     with Session(engine) as db:
         assert db.get(ReceiptDocument,receipt).pdf==original
         assert revisions.version(db,receipt)==0

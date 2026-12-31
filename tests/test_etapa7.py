@@ -558,7 +558,7 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
     backup.backup(engine, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
     restored = pg_databases(restricted=True)
     assert backup.restore(restored, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
-    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0031'
+    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0032'
     with Session(engine) as db:
         assert db.get(DispatchOrder, ident).reference == 'RASCUNHO CLEVO'
         commercial = db.get(CommercialPreparation, ident)
@@ -660,7 +660,7 @@ def test_article_only_pending_matches_receipt_without_existing_stock(restricted_
                     client.cookies.set('wms_session', token)
                     response = client.post('/dispatches/save', data={
                         'csrf': csrf, 'context_id': '1', 'request_key': secrets.token_hex(16),
-                        'reference': f'ARTICLE-{i}', 'customer': 'FICTÍCIO', 'channel': 'normal',
+                        'reference': f'ARTICLE-{i}', 'customer': 'FICTÍCIO', 'channel': 'normal', 'loading_date': '2027-04-04',
                         'artigo_sem_lote_0': article, 'quantidade_0': '2', 'action': 'review',
                     })
                     assert response.status_code == 303
@@ -668,7 +668,7 @@ def test_article_only_pending_matches_receipt_without_existing_stock(restricted_
             else:
                 ident = biz.save_preparation(
                     db, admin, secrets.token_hex(16), f'ARTICLE-{i}', 'FICTÍCIO', 'normal',
-                    [('', '2', '', '0', article)], review=True,
+                    [('', '2', '', '0', article)], loading_date=date(2027,4,4), review=True,
                 )
             confirm_reviewed_preparation(db, admin, ident)
             orders.append(ident)

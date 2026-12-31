@@ -17,11 +17,21 @@ def available(db):
         schema = inspect(db.connection())
         present = schema.has_table('iberbag_loading_events')
         if not present and schema.has_table('alembic_version') and db.scalar(text(
-            "SELECT count(*) FROM alembic_version WHERE version_num='ddn_0031'"
+            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0031','ddn_0032')"
         )):
             raise ReceivingError('A base está sem o livro obrigatório de saídas Iberbag.', 503)
         db.info['iberbag_loading'] = present
     return db.info['iberbag_loading']
+
+
+def stabilized(db):
+    if not available(db) or db.connection().dialect.name!='postgresql':
+        return False
+    if 'iberbag_dispatch_stabilized' not in db.info:
+        db.info['iberbag_dispatch_stabilized']=bool(db.scalar(text(
+            "SELECT to_regprocedure('ddn_iberbag_committed(text,text,text,boolean,integer)')"
+        )))
+    return db.info['iberbag_dispatch_stabilized']
 
 
 def pending_decisions(db, pending_ids):
@@ -235,7 +245,7 @@ def verify_pick_incident(db, actor, order_id, incident_id, expected_clock, ident
     return proof.id
 
 
-def validate_snapshot(data):
+def validate_snapshot(data, *, strict=False):
     """Check that the commercial books restore against their immutable source rows."""
     users = {row['id'] for row in data['users']}
     pending = {row['id']:row for row in data['customer_pending']}
@@ -330,3 +340,81 @@ def validate_snapshot(data):
                 or row['created_at']!=incident['resolved_at'] or row['reason']!=incident['resolution']
                 or order not in starts or not document or document['sha256']!=row['document_hash']):
             raise ValueError('Prova específica da divergência Iberbag sem ocorrência ou documento correspondente.')
+
+    if strict:
+        validate_stabilized_snapshot(data, orders, commercial, picks, lines, starts, number_history)
+
+
+def validate_stabilized_snapshot(data, orders, commercial, picks, lines, starts, numbers):
+    from collections import Counter, defaultdict
+    import json
+    import re
+
+    owners={row['id']:row['client_id'] for row in data['storage_contexts']}
+    issued={row['reference'] for row in numbers.values()}
+    for order in orders.values():
+        reference=order['reference']
+        if (order['status'] in ('confirmed','cancelled') and owners.get(order['context_id'])==1
+                and order['id'] not in commercial and re.fullmatch(r'[0-9]{2}[-/][0-9]{3}',reference)
+                and reference.replace('-','/') in issued):
+            raise ValueError('Número oficial Iberbag coincide com uma referência histórica.')
+
+    positions={row['id']:row for row in data['physical_locations']}
+    access={row['physical_id'] for row in data['physical_location_access'] if row['context_id']==1}
+    reviews={row['id']:row for row in data['physical_sharing_reviews']}
+    shared_at={positions[ident]['label']:reviews[positions[ident]['review_id']]['confirmed_at'] for ident in access}
+    holds=defaultdict(list)
+    releases=defaultdict(list)
+    for event in data['physical_location_events']:
+        if event['context_id']==1 and event['kind'] in ('dispatch_pending','dispatch_release'):
+            key=(event['ref_id'],event['stock_id'])
+            (holds if event['kind']=='dispatch_pending' else releases)[key].append(event)
+    for collection in data['iberbag_pick_collections']:
+        pick=picks[collection['pick_id']]
+        order=lines[pick['line_id']]['order_id']
+        key=(order,pick['stock_id'])
+        when=collection['created_at']
+        shared_since=shared_at.get(pick['local'])
+        if shared_since and shared_since<=when and not holds.get(key):
+            raise ValueError('Recolha Iberbag sem atribuição física original.')
+        for hold in holds.get(key,()):
+            matched=any(
+                release['physical_id']==hold['physical_id'] and release['id']>hold['id']
+                and release['actor_id']==collection['actor_id'] and release['reason']==collection['reason']
+                and release['created_at']>=when
+                and json.loads(release['before_state'])['state']=='awaiting_collection'
+                and json.loads(release['before_state'])['source_id']==order
+                and json.loads(release['before_state'])['stock_id']==pick['stock_id']
+                and json.loads(release['after_state'])['state']=='free'
+                for release in releases.get(key,())
+            )
+            if not matched:
+                raise ValueError('Recolha Iberbag sem libertação correspondente da estante.')
+
+    expected=defaultdict(Counter)
+    committed=defaultdict(set)
+    for pick in picks.values():
+        line=lines[pick['line_id']]
+        if line['order_id'] not in starts:
+            continue
+        key=(line['artigo'],line['lote'],pick['carga'],line['stacked'])
+        committed[key].add(line['order_id'])
+        expected[line['order_id']][(*key,pick['local'])]+=pick['quantidade']
+
+    proof_by_order={row['order_id']:row for row in data['preparation_compensations']}
+    adjustments=defaultdict(Counter)
+    for row in data['stock_adjustments']:
+        if row['context_id']!=1:
+            continue
+        key=(row['artigo'],row['lote'],row['carga'],row['stacked'])
+        adjustments[row['inventory_id']][(*key,row['local'])]+=row['delta']
+        for order in committed.get(key,()):
+            compensation=proof_by_order.get(order)
+            if (row['delta']>0 and starts[order]<=row['created_at'] and not (
+                compensation and (compensation['inventory_id']==row['inventory_id']
+                                  or compensation['created_at']<=row['created_at'])
+            )):
+                raise ValueError('Ajuste positivo de grupo comercial Iberbag por reconciliar.')
+    for order, proof in proof_by_order.items():
+        if order in starts and (not expected[order] or expected[order]!=adjustments[proof['inventory_id']]):
+            raise ValueError('Compensação Iberbag sem ajustes físicos que reproduzam a preparação.')

@@ -55,6 +55,7 @@ def approve(engine,actor,ident,compensate=None):
     with Session(engine) as db:return inv.approve_inventory(db,actor,ident,'Recontagem física comprovada',compensate)
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_lot_only_immediate_debit_and_immutable_pdf(warehouse):
     engine,accounts=warehouse; actor=accounts['admin'][0]
     old=add_stock(engine,'OLD','2020-01-01',2)
@@ -76,6 +77,7 @@ def test_lot_only_immediate_debit_and_immutable_pdf(warehouse):
     with engine.begin() as conn,pytest.raises(IntegrityError):conn.execute(text('DELETE FROM dispatch_documents'))
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 @pytest.mark.parametrize('case',['missing','contradictory','unknown_date','insufficient','zero','fraction'])
 def test_preparation_errors_do_not_debit(warehouse,case):
     engine,accounts=warehouse; actor=accounts['admin'][0]
@@ -96,6 +98,7 @@ def test_lot_unique_new_entries_and_imports(warehouse):
     with Session(engine) as db,pytest.raises(ValueError):import_stock(db,report)
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_concurrent_preparations_only_one_debits(warehouse):
     engine,accounts=warehouse; a,b=accounts['admin'][0],second_office_actor(engine)
     add_stock(engine,'ONE'); first=prepare(engine,a);second=prepare(engine,b)
@@ -110,6 +113,7 @@ def test_concurrent_preparations_only_one_debits(warehouse):
     with Session(engine) as db:assert db.scalar(select(func.sum(Stock.quantidade)))==0
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_cancel_legacy_releases_reservations_without_debit(warehouse):
     engine,accounts=warehouse; admin=accounts['admin'][0];operator=accounts['operador'][0]
     stock=add_stock(engine,'ONE'); old=legacy_order(engine,admin);legacy_review(engine,admin,old)
@@ -124,6 +128,7 @@ def test_cancel_legacy_releases_reservations_without_debit(warehouse):
     with Session(engine) as db,pytest.raises(receiving.ReceivingError):prep.cancel_order(db,admin,new,'Não apagar',True)
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_after_print_incident_never_automatically_changes_stock(warehouse):
     engine,accounts=warehouse; actor=accounts['admin'][0]
     stock=add_stock(engine,'ONE'); ident=prepare(engine,actor);confirm(engine,actor,ident)
@@ -235,6 +240,7 @@ def test_adjustment_against_reservation_and_commit_rollback(warehouse):
     approve(engine,actor,ident)
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_printed_pallets_not_duplicated_and_completion_invalidates_counts(warehouse):
     engine,accounts=warehouse; actor=accounts['admin'][0]
     stock=add_stock(engine,'ONE');prep_id=prepare(engine,actor);confirm(engine,actor,prep_id)
@@ -245,6 +251,7 @@ def test_printed_pallets_not_duplicated_and_completion_invalidates_counts(wareho
     with Session(engine) as db:assert db.get(Stock,stock).quantidade==0
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_safe_compensation_requires_exact_physical_restitution(warehouse):
     engine,accounts=warehouse; actor=accounts['admin'][0]
     stock=add_stock(engine,'ONE');prep_id=prepare(engine,actor);confirm(engine,actor,prep_id)
@@ -257,6 +264,7 @@ def test_safe_compensation_requires_exact_physical_restitution(warehouse):
         assert db.get(DispatchDocument,prep_id).pdf.startswith(b'%PDF')
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_compensation_after_later_movement_is_blocked(warehouse):
     engine,accounts=warehouse; actor=accounts['admin'][0]
     stock=add_stock(engine,'ONE',qty=2);prep_id=prepare(engine,actor);confirm(engine,actor,prep_id)
@@ -266,6 +274,7 @@ def test_compensation_after_later_movement_is_blocked(warehouse):
     with pytest.raises(receiving.ReceivingError,match='posteriores'):approve(engine,actor,ident,prep_id)
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_lot_adjudication_preserves_historical_conflicts(warehouse):
     engine,accounts=warehouse; actor=accounts['admin'][0]
     add_stock(engine,'ONE');add_stock(engine,'OTHER',qty=0,artigo='B')
@@ -303,6 +312,7 @@ def test_inventory_ui_and_office_pdf_without_operator_confirmation(warehouse):
     finally:app.dependency_overrides.clear()
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_backup_restore_includes_documents_inventory_and_incidents(warehouse,pg_databases,tmp_path):
     engine,accounts=warehouse; actor=accounts['admin'][0]
     add_stock(engine,'ONE',qty=2);prep_id=prepare(engine,actor);confirm(engine,actor,prep_id)
@@ -319,6 +329,7 @@ def test_backup_restore_includes_documents_inventory_and_incidents(warehouse,pg_
         assert copy.scalar(select(func.count()).select_from(StockIncident))==1
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_reconcile_contradictory_positive_history_without_rewriting_it(warehouse):
     engine,accounts=warehouse; actor=accounts['admin'][0]
     add_stock(engine,'RIGHT');wrong=add_stock(engine,'WRONG',artigo='B')
@@ -371,6 +382,7 @@ def test_legacy_confirmed_document_archival_does_not_debit_again(warehouse):
         assert db.get(DispatchDocument,ident).stock_versions=='{}'
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_pdf_failure_rolls_back_immediate_debit_and_clock(warehouse,monkeypatch):
     engine,accounts=warehouse; actor=accounts['admin'][0]
     stock=add_stock(engine,'ONE');ident=prepare(engine,actor)
@@ -385,6 +397,7 @@ def test_pdf_failure_rolls_back_immediate_debit_and_clock(warehouse,monkeypatch)
         assert inv.clock(db,'Chão')==before
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_compensation_cannot_overfill_original_position(warehouse):
     engine,accounts=warehouse; actor=accounts['admin'][0]
     add_stock(engine,'ONE',local='A101');ident=prepare(engine,actor);confirm(engine,actor,ident)
@@ -550,6 +563,7 @@ def test_iberbag_pending_load_rechecks_last_putaway_under_stock_lock(warehouse, 
         assert db.scalar(select(func.count()).select_from(StockAdjustment)) == 1
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_iberbag_pending_load_blocks_administrative_compensation_until_arranged(warehouse):
     engine, accounts = warehouse
     actor = accounts['admin'][0]
@@ -780,6 +794,7 @@ def test_unknown_identity_does_not_mean_old_groups_are_zero(warehouse):
         assert difference['after'] is None and difference['delta'] is None
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_admin_can_consult_pending_preparation_without_impersonating_owner(warehouse):
     engine,accounts=warehouse
     from iberbag.app import app,database
@@ -796,6 +811,7 @@ def test_admin_can_consult_pending_preparation_without_impersonating_owner(wareh
     finally:app.dependency_overrides.clear()
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_compensation_refuses_changed_load_date(warehouse):
     from datetime import datetime
     engine,accounts=warehouse;actor=accounts['admin'][0]

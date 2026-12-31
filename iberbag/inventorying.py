@@ -162,16 +162,17 @@ def protect_reservations(db,artigo,lote):
 
 
 def open_preparations(db,row,except_order=None):
+    from .iberbag_loading import stabilized
+    if stabilized(db) and db.scalar(select(func.ddn_iberbag_committed(
+        row['artigo'],row['lote'],row['carga'],row['stacked'],except_order
+    ))):
+        return True
     query=select(DispatchOrder.id).join(DispatchDocument,DispatchDocument.order_id==DispatchOrder.id).join(DispatchLine).join(DispatchPick).outerjoin(
         PreparationCompletion,PreparationCompletion.order_id==DispatchOrder.id).outerjoin(
         PreparationCompensation,PreparationCompensation.order_id==DispatchOrder.id).where(
         DispatchOrder.status=='confirmed',PreparationCompletion.order_id.is_(None),
         PreparationCompensation.order_id.is_(None),DispatchLine.artigo==row['artigo'],DispatchLine.lote==row['lote'],
         DispatchPick.carga==row['carga'],DispatchPick.local==row['scope'].local,DispatchLine.stacked==row['stacked'])
-    from .iberbag_loading import available
-    if available(db):
-        from .database import IberbagPickCollection
-        query = query.where(~select(IberbagPickCollection.id).where(IberbagPickCollection.pick_id==DispatchPick.id).exists())
     if except_order is not None: query=query.where(DispatchOrder.id!=except_order)
     return db.scalar(query.limit(1))
 
@@ -273,7 +274,8 @@ def approve_inventory(db,actor,inventory_id,reason,compensate_order=None):
             if not is_floor(location.codigo):
                 try: validate_location(db,location.codigo)
                 except WarehouseError as error: raise InventoryError(str(error)) from error
-            if open_preparations(db,row,compensate_order): raise InventoryError('Há preparação impressa ainda não concluída fisicamente. Não duplicar paletes já descontadas.')
+            if open_preparations(db,row,compensate_order):
+                raise InventoryError('Há uma preparação impressa por reconciliar ou o grupo continua comprometido comercialmente.')
         if not 0<=row['after']<=MAX_INT: raise InventoryError('Quantidade fora do limite técnico.')
     from .physical_locations import inventory_hold,inventory_commit
     held=inventory_hold(db,actor,inv,all_scopes,changes)
@@ -314,9 +316,13 @@ def report_shortage(db,actor,key,pick_id,qty,reason,observation=''):
     if order.status!='confirmed': raise InventoryError('Ocorrência pós-impressão exige preparação confirmada.')
     from .iberbag_loading import collections, state
     current = state(db,order.id)
-    if current and (current.kind!='confirmed' or collections(db,[pick])):
-        raise InventoryError('A recolha já foi confirmada. Manter a mercadoria em verificação no escritório.')
-    total=db.scalar(select(func.coalesce(func.sum(StockIncident.quantidade),0)).where(StockIncident.pick_id==pick.id))
+    if current and (db.get(PreparationCompensation,order.id) or current.kind not in ('confirmed','reopened')
+                    or (current.kind=='confirmed' and collections(db,[pick]))):
+        raise InventoryError('A preparação não aceita novas divergências sem reabertura ou reconciliação.')
+    active=select(func.coalesce(func.sum(StockIncident.quantidade),0)).where(StockIncident.pick_id==pick.id)
+    if current:
+        active=active.where(StockIncident.status=='open')
+    total=db.scalar(active)
     if total+qty>pick.quantidade: raise InventoryError('Faltas comunicadas excedem a quantidade dessa linha impressa.')
     incident=StockIncident(request_key=key,pick_id=pick.id,quantidade=qty,reason=reason,observation=observation,actor=actor.username)
     db.add(incident); db.flush()

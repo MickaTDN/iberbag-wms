@@ -302,3 +302,25 @@ def test_verified_upgrade_rejects_legacy_collection_without_release(restricted_w
     with Session(owner) as db:
         assert db.get(Stock,stock).quantidade==0
         assert physical_locations.common_state(db,'A101')['state']=='awaiting_collection'
+
+
+def test_collected_pending_allocation_remains_committed_on_head(restricted_web):
+    from iberbag import commercial
+
+    _,_,runtime,_,users,_=restricted_web
+    admin,operator=users['admin'][0],users['operador'][0]
+    with Session(runtime) as db:
+        order=draft(db,admin,[('','2','','0','ART')])
+        confirm(db,admin,order)
+        receipt,(line,)=receive(db,admin,[('ART','L1','3')])
+        allocation=commercial.allocations(db,receipt)[0][0]
+        commercial.record_collection(db,admin,allocation.id,'Recolha do pendente conferida')
+        stock=put(db,operator,line)
+    ident, places=inventory(runtime,operator)
+    count(runtime,operator,places['Chão'],[('ART','L1','ENTRADA-FICT','2')])
+    submit(runtime,operator,ident)
+    with pytest.raises(receiving.ReceivingError,match='comprometid'):
+        approve(runtime,admin,ident)
+    with Session(runtime) as db:
+        assert db.get(Stock,stock).quantidade==1
+        assert commercial.allocations(db,receipt)[0][0].quantidade==2

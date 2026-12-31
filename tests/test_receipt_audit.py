@@ -45,6 +45,9 @@ def test_occurrence_excludes_only_affected_stock_from_fifo(restricted_web):
         assert db.get(Stock, stock).quantidade == 2
 
 
+# Build the pre-stabilization surplus to exercise the correction floor itself.
+# On head the generic adjustment is already rejected before correction.
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_receipt_floor_includes_prior_allocations_after_inventory(restricted_web):
     _, _, engine, _, users, _ = restricted_web
     admin, operator = users['admin'][0], users['operador'][0]

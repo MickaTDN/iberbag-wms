@@ -74,3 +74,16 @@ A recolha numa estante partilhada exige o evento de libertação correspondente
 na mesma transação. A atualização e o restauro verificado recusam históricos
 inconsistentes na revisão estabilizada. Conservar o backup anterior para
 reconciliação quando a atualização detetar uma divergência.
+
+A revisão aditiva `ddn_0033` inclui saídas confirmadas legadas e atribuições
+de pendentes no controlo do compromisso por artigo, lote, carga e tipo.
+A passagem de `ddn_0031` ou `ddn_0032` recusa ajustes positivos históricos
+que coincidam com um compromisso sem compensação comprovada. A recusa
+conserva os saldos e o histórico originais. A atualização exige reconciliação
+explícita antes de nova tentativa.
+
+Para o circuito comercial atual, cada libertação de estante exige uma
+recolha correspondente na mesma transação PostgreSQL, mesmo com o
+carregamento em aberto. O restauro na revisão `ddn_0033` verifica os
+eventos nos dois sentidos. Os circuitos legados conservam os seus registos
+originais e a proteção do compromisso comercial.

@@ -14,11 +14,16 @@ def config():
 
 def check_database():
     with engine.connect() as connection:
+        if connection.dialect.name=='postgresql':
+            connection=connection.execution_options(isolation_level='REPEATABLE READ')
         tables = inspect(connection).get_table_names()
         if "alembic_version" not in tables:
             raise RuntimeError("Base sem versão. Preparar uma base NOVA com python -m iberbag.cli prepare-db.")
         if connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() != [REVISION]:
             raise RuntimeError("Versão da base incompatível; rever migrações antes de arrancar.")
+        if connection.dialect.name=='postgresql':
+            from .commercial_history import check_database_history
+            check_database_history(connection)
     with SessionLocal() as db:
         if not db.scalar(select(AppConfig).where(AppConfig.key == "warehouse_layout_seeded_vba")):
             raise RuntimeError("Catálogo por inicializar. Executar prepare-db antes do servidor.")

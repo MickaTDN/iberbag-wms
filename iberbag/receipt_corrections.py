@@ -55,8 +55,16 @@ def resolution_table(db):
 def open_occurrences(db):
     event = ReceiptCorrection.__table__
     resolution = resolution_table(db).__table__
-    return select(event.c.id).where(event.c.kind == 'occurrence', ~select(resolution.c.id).where(
+    query = select(event.c.id).where(event.c.kind == 'occurrence', ~select(resolution.c.id).where(
         resolution.c.context_id == event.c.context_id, resolution.c.occurrence_id == event.c.id).exists())
+    from .iberbag_allocations import available as allocation_proofs
+    if allocation_proofs(db):
+        from .database import IberbagAllocationEvent, IberbagDiscountProof
+        for model in (IberbagAllocationEvent, IberbagDiscountProof):
+            book = model.__table__
+            query = query.where(~select(book.c.id).where(book.c.context_id==event.c.context_id,
+                                                        book.c.occurrence_id==event.c.id).exists())
+    return query
 
 
 def eligible_stock(db):

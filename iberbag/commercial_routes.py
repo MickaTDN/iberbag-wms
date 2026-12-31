@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from .app import database,identity,render,context,redirect
 from .receiving_routes import receiving_form,form_actor,failure,integer
 from .database import MercadonaDestination,AllocationCollection,IncompleteComposition,IberbagDispatchNumber
-from . import commercial as service, iberbag_loading
+from . import commercial as service, iberbag_allocations, iberbag_discount_proofs, iberbag_loading
 from .receiving import ReceivingError
 
 router=APIRouter()
@@ -51,7 +51,79 @@ def allocations(request:Request,page:int=1,db:Session=Depends(database)):
     rows=list(reversed(service.allocations(db)));total_pages=max(1,(len(rows)+49)//50);page=max(1,min(page,total_pages))
     selected=rows[(page-1)*50:page*50]
     return render(request,'customer_allocations.html',context(request,user,sess,rows=selected,page=page,total_pages=total_pages,
-        collections={item.id:db.get(AllocationCollection,item.id) for item,*_ in selected}))
+        collections={item.id:db.get(AllocationCollection,item.id) for item,*_ in selected},
+        physical=iberbag_allocations.available(db)))
+
+
+@router.get('/pending/allocations/{ident}')
+def allocation_detail(ident:int,request:Request,db:Session=Depends(database)):
+    user,sess=identity(request,db)
+    if not user:return redirect('/login')
+    try:
+        detail=iberbag_allocations.description(db,ident)
+    except ReceivingError as error:
+        return failure(request,user,sess,error)
+    return render(request,'iberbag_allocation.html',context(request,user,sess,detail=detail))
+
+
+@router.post('/pending/allocations/{ident}/review')
+def allocation_review(ident:int,request:Request,data:dict=Depends(receiving_form),db:Session=Depends(database)):
+    user,sess=form_actor(request,db,data,require_admin=data.get('kind') in iberbag_allocations.OFFICE)
+    try:
+        detail,values,digest=iberbag_allocations.review(db,user,ident,data)
+        # Send only the fields used for confirmation, plus the digest of the reviewed state.
+        inputs={name:data[name] for name in (
+            'kind','source','source_pending','destination','target_pending','quantity','reason',
+            'occurrence_id','article','lot','load','position','stacked','observed_quantity','reference'
+        ) if name in data}
+        return render(request,'iberbag_allocation.html',context(request,user,sess,detail=detail,
+            review=values, proof=json.loads(values['evidence']), inputs=inputs, digest=digest, key=secrets.token_hex(16)))
+    except ReceivingError as error:
+        return failure(request,user,sess,error)
+
+
+@router.post('/pending/allocations/{ident}/confirm')
+def allocation_confirm(ident:int,request:Request,data:dict=Depends(receiving_form),db:Session=Depends(database)):
+    user,sess=form_actor(request,db,data,require_admin=data.get('kind') in iberbag_allocations.OFFICE)
+    try:
+        iberbag_allocations.confirm(db,user.id,ident,data.get('request_key'),data,data.get('digest'))
+        return redirect(f'/pending/allocations/{ident}')
+    except ReceivingError as error:
+        return failure(request,user,sess,error)
+
+
+@router.get('/pending/proof/{kind}/{ident}')
+def discount_detail(kind:str,ident:int,request:Request,db:Session=Depends(database)):
+    user,sess=identity(request,db)
+    if not user:return redirect('/login')
+    try:
+        detail=iberbag_discount_proofs.describe(db,user,kind,ident)
+        return render(request,'iberbag_discount_proof.html',context(request,user,sess,detail=detail,kind=kind))
+    except ReceivingError as error:
+        return failure(request,user,sess,error)
+
+
+@router.post('/pending/proof/{kind}/{ident}/review')
+def discount_review(kind:str,ident:int,request:Request,data:dict=Depends(receiving_form),db:Session=Depends(database)):
+    user,sess=form_actor(request,db,data,require_admin=True)
+    try:
+        reason,proof=iberbag_discount_proofs.values(data)
+        detail,_,digest=iberbag_discount_proofs.reviewed(db,user,kind,ident,reason,proof)
+        inputs={name:data[name] for name in ('article','lot','load','position','stacked','quantity','reason','reference') if name in data}
+        return render(request,'iberbag_discount_proof.html',context(request,user,sess,detail=detail,kind=kind,
+            inputs=inputs,digest=digest,key=secrets.token_hex(16)))
+    except ReceivingError as error:
+        return failure(request,user,sess,error)
+
+
+@router.post('/pending/proof/{kind}/{ident}/confirm')
+def discount_confirm(kind:str,ident:int,request:Request,data:dict=Depends(receiving_form),db:Session=Depends(database)):
+    user,sess=form_actor(request,db,data,require_admin=True)
+    try:
+        iberbag_discount_proofs.confirm(db,user.id,kind,ident,data.get('request_key'),data,data.get('digest'))
+        return redirect('/inventory/incidents' if kind=='incident' else '/pending/allocations')
+    except ReceivingError as error:
+        return failure(request,user,sess,error)
 
 
 @router.post('/pending/allocations/{ident}/collect')

@@ -1,0 +1,72 @@
+{% extends 'base.html' %}
+{% block crumb %}Pendentes / Atribuição {{ detail.allocation.id }}{% endblock %}
+{% block content %}
+{% set labels={'receive':'Separado na receção', 'locate':'Localização confirmada', 'move':'Transferência física', 'reassign':'Reatribuição comercial', 'hold':'Cancelado e bloqueado', 'release':'Disponibilização comprovada', 'collect':'Recolhido', 'resolve':'Ocorrência reconciliada'} %}
+<p><a href="/pending/allocations">Paletes de clientes</a></p>
+<h1>Atribuição #{{ detail.allocation.id }}</h1>
+<p>{{ detail.line.artigo }} · Lote {{ detail.line.lote }} · Carga {{ detail.receipt.code }} · {{ 'Conjuntos sobrepostos indivisíveis' if detail.stacked else 'Paletes normais' }} · <a href="/receipts/{{ detail.receipt.id }}">Entrada original</a></p>
+{% if detail.occurrences %}<p>Ocorrências em aberto: {{ detail.occurrences|join(', ') }}. A recolha, a transferência, a reatribuição e a libertação exigem reconciliação prévia.</p>{% endif %}
+{% if review is defined %}
+<section class="panel">
+<h2>Confirmar decisão</h2>
+<p>{{ labels[review.kind] }} · {{ review.quantity }} unidade(s) · {{ review.source or 'Por localizar' }}{% if review.destination != review.source %} → {{ review.destination }}{% endif %}</p>
+{% if review.target_pending %}<p>Pendente de destino #{{ review.target_pending }}.</p>{% endif %}
+{% if proof %}<p>Conferência {{ proof.position }} · {{ proof.article }} · Lote {{ proof.lot }} · Carga {{ proof.load }} · {{ proof.quantity }} unidade(s) {{ 'sobreposta(s)' if proof.stacked else 'normal(is)' }}. Referência {{ proof.reference }}.</p>{% endif %}
+<p>{{ review.reason }}</p>
+<form method="post" action="/pending/allocations/{{ detail.allocation.id }}/confirm">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="context_id" value="{{ active_context_id }}">
+<input type="hidden" name="request_key" value="{{ key }}">
+<input type="hidden" name="digest" value="{{ digest }}">
+{% for name,value in inputs.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+<button class="btn">Confirmar decisão revista</button>
+</form>
+</section>
+{% else %}
+{% for pos in detail.positions %}
+<section class="panel">
+<h2>{{ pos.local or 'Por localizar' }} · {{ pos.units }} unidade(s)</h2>
+<p>{% if pos.pending_id %}Atribuído ao pendente #{{ pos.pending_id }} · <a href="/dispatches/{{ detail.orders[pos.pending_id].id }}">{{ detail.orders[pos.pending_id].reference }}</a> · {{ detail.orders[pos.pending_id].customer }}{% else %}Bloqueado · aguarda decisão comercial{% endif %}</p>
+{% if pos.local or user.role=='admin' %}
+<form method="post" action="/pending/allocations/{{ detail.allocation.id }}/review">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="context_id" value="{{ active_context_id }}">
+<input type="hidden" name="source" value="{{ pos.local }}">
+<input type="hidden" name="source_pending" value="{{ pos.pending_id or '' }}">
+<label>Operação <select name="kind" required>
+{% if pos.local %}<option value="move">Transferir entre posições</option>{% if pos.pending_id %}<option value="collect">Registar recolha física</option>{% endif %}{% endif %}
+{% if user.role=='admin' %}
+{% if not pos.local %}<option value="locate">Confirmar localização física</option>{% endif %}
+{% if pos.local %}<option value="reassign">Reatribuir a outra encomenda</option><option value="release">Disponibilizar após conferência</option>{% endif %}
+{% if pos.pending_id %}<option value="hold">Cancelar atribuição e manter bloqueado</option>{% endif %}
+{% if pos.local and pos.pending_id and detail.occurrences %}<option value="resolve">Reconciliar ocorrência na atribuição</option>{% endif %}
+{% endif %}
+</select></label>
+<label>Quantidade <input name="quantity" type="number" min="1" max="{{ pos.units }}" value="{{ pos.units }}" required></label>
+<label>Nova posição para localização ou transferência <input name="destination" maxlength="120"></label>
+{% if user.role=='admin' %}
+<label>Encomenda de destino para reatribuição <select name="target_pending"><option value="">Selecionar</option>
+{% for option in detail.options if option.id != pos.pending_id %}<option value="{{ option.id }}">{{ option.order }} · {{ option.customer }} · {{ option.date or 'Data por confirmar' }} · {{ option.lot or 'Por artigo' }} · {{ option.balance }} pendente(s)</option>{% endfor %}
+</select></label>
+{% if detail.occurrences %}<label>Ocorrência a reconciliar <select name="occurrence_id"><option value="">Selecionar</option>{% for occurrence in detail.occurrences %}<option>{{ occurrence }}</option>{% endfor %}</select></label>{% endif %}
+<fieldset><legend>Conferência física e comercial para localizar, reatribuir, disponibilizar ou reconciliar</legend>
+<label>Artigo observado <input name="article" maxlength="120"></label>
+<label>Lote observado <input name="lot" maxlength="120"></label>
+<label>Carga comprovada <input name="load" maxlength="120"></label>
+<label>Posição observada <input name="position" maxlength="120"></label>
+<label>Tipo observado <select name="stacked"><option value="0">Normal</option><option value="1">Sobreposto</option></select></label>
+<label>Quantidade observada <input name="observed_quantity" type="number" min="1"></label>
+<label>Referência da prova física e comercial <input name="reference" maxlength="2000"></label>
+</fieldset>
+{% endif %}
+<label>Motivo <input name="reason" required maxlength="2000"></label>
+<button class="btn">Rever</button>
+</form>
+{% endif %}
+</section>
+{% else %}<p>Sem unidades físicas por localizar ou recolher nesta atribuição.</p>{% endfor %}
+{% endif %}
+{% if detail.history %}<h2>Histórico</h2><table><thead><tr><th>Data</th><th>Operação</th><th>Quantidade</th><th>Posição</th><th>Pendente</th><th>Motivo</th></tr></thead><tbody>
+{% for event in detail.history %}<tr><td>{{ event.created_at|pt_datetime }}</td><td>{{ labels[event.kind] }}</td><td>{{ event.quantity }}</td><td>{{ event.source or 'Por localizar' }}{% if event.source != event.destination %} → {{ event.destination }}{% endif %}</td><td>{{ event.source_pending or 'Bloqueado' }}{% if event.source_pending != event.target_pending %} → {{ event.target_pending or 'Encerrado' }}{% endif %}</td><td>{{ event.reason }}</td></tr>{% endfor %}
+</tbody></table>{% endif %}
+{% endblock %}

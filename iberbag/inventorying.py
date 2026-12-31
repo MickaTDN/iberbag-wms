@@ -29,6 +29,12 @@ def admin(actor):
     if actor.role!='admin': raise InventoryError('Apenas Administrador pode aprovar ou resolver.',403)
 
 
+def unresolved_discount_incident():
+    from .database import IberbagDiscountProof
+    return or_(StockIncident.status=='open', (StockIncident.status=='resolved') & ~select(
+        IberbagDiscountProof.id).where(IberbagDiscountProof.incident_id==StockIncident.id).exists())
+
+
 def snapshot(db,local):
     rows=db.scalars(select(Stock).where(Stock.local==local,Stock.quantidade>0).order_by(Stock.id)).all()
     return [dict(artigo=s.artigo,lote=s.lote,carga=s.carga,quantidade=s.quantidade,stacked=s.stacked) for s in rows]
@@ -316,12 +322,18 @@ def report_shortage(db,actor,key,pick_id,qty,reason,observation=''):
     if order.status!='confirmed': raise InventoryError('Ocorrência pós-impressão exige preparação confirmada.')
     from .iberbag_loading import collections, state
     current = state(db,order.id)
+    from .iberbag_allocations import available as allocation_proofs
+    legacy_office = not current and order.office and allocation_proofs(db)
     if current and (db.get(PreparationCompensation,order.id) or current.kind not in ('confirmed','reopened')
                     or (current.kind=='confirmed' and collections(db,[pick]))):
         raise InventoryError('A preparação não aceita novas divergências sem reabertura ou reconciliação.')
+    if legacy_office and (db.get(PreparationCompletion,order.id) or db.get(PreparationCompensation,order.id)):
+        raise InventoryError('A saída legada concluída ou compensada exige reconciliação comercial.')
     active=select(func.coalesce(func.sum(StockIncident.quantidade),0)).where(StockIncident.pick_id==pick.id)
     if current:
         active=active.where(StockIncident.status=='open')
+    elif legacy_office:
+        active=active.where(unresolved_discount_incident())
     total=db.scalar(active)
     if total+qty>pick.quantidade: raise InventoryError('Faltas comunicadas excedem a quantidade dessa linha impressa.')
     incident=StockIncident(request_key=key,pick_id=pick.id,quantidade=qty,reason=reason,observation=observation,actor=actor.username)
@@ -345,7 +357,10 @@ def close_preparation(db,actor,order_id,reason):
     plan = picks(db, order_id)
     for pick in plan:
         require_stock_clear(db, pick.stock_id)
-    open_case=db.scalar(select(StockIncident.id).join(DispatchPick,DispatchPick.id==StockIncident.pick_id).join(DispatchLine).where(DispatchLine.order_id==order_id,StockIncident.status=='open'))
+    from .iberbag_allocations import available as allocation_proofs
+    unresolved = unresolved_discount_incident() if order.office and allocation_proofs(db) else StockIncident.status=='open'
+    open_case=db.scalar(select(StockIncident.id).join(DispatchPick,DispatchPick.id==StockIncident.pick_id).join(
+        DispatchLine).where(DispatchLine.order_id==order_id,unresolved).limit(1))
     if open_case: raise InventoryError('Há divergências por resolver; não marcar execução física concluída.')
     for local in set(db.scalars(select(DispatchPick.local).join(DispatchLine).where(DispatchLine.order_id==order_id))):
         touch_location(db,local)
@@ -362,12 +377,18 @@ def resolve_incident(db,actor,incident_id,reason,inventory_id=None):
     admin(actor); reason=required_note(reason,'Resolução fundamentada')
     incident=db.get(StockIncident,incident_id)
     if not incident: raise InventoryError('Ocorrência inexistente.',404)
-    if incident.status=='resolved': return incident.id
     if incident.pick_id:
         from .iberbag_loading import state
         pick = db.get(DispatchPick,incident.pick_id)
-        if state(db,db.get(DispatchLine,pick.line_id).order_id):
+        order = db.get(DispatchOrder,db.get(DispatchLine,pick.line_id).order_id)
+        from .iberbag_allocations import available as allocation_proofs
+        current = state(db,order.id)
+        if allocation_proofs(db) and order.office and order.status=='confirmed' and not current:
+            if db.scalar(select(StockIncident.id).where(StockIncident.id==incident.id,unresolved_discount_incident())):
+                raise InventoryError('Esta divergência requer prova específica da palete comercial.')
+        elif incident.status!='resolved' and current:
             raise InventoryError('Esta divergência requer prova específica da palete comercial.')
+    if incident.status=='resolved': return incident.id
     if inventory_id:
         inv=db.get(PhysicalInventory,inventory_id)
         if not inv or inv.status!='applied': raise InventoryError('Referenciar inventário aprovado, não uma contagem sem tratamento.')

@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% block crumb %}Pendentes / Conferência comercial{% endblock %}
+{% block content %}
+<h1>Conferir material descontado</h1>
+<p>Ocorrência #{{ detail.occurrence.id }} · <a href="/dispatches/{{ detail.order.id }}">Saída {{ detail.order.reference }}</a></p>
+<p>Posição original {{ detail.pick.local }} · {{ detail.line.artigo }} · Lote {{ detail.line.lote }} · Carga {{ detail.pick.carga }} · {{ detail.pick.quantidade }} unidade(s) {{ 'sobreposta(s)' if detail.line.stacked else 'normal(is)' }}.</p>
+<p>A decisão mantém o compromisso e a ocupação. A recolha e a conclusão seguem o circuito da saída.</p>
+{% if digest is defined %}
+<form method="post" action="/pending/proof/{{ kind }}/{{ detail.occurrence.id }}/confirm">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="context_id" value="{{ active_context_id }}">
+<input type="hidden" name="request_key" value="{{ key }}">
+<input type="hidden" name="digest" value="{{ digest }}">
+{% for name,value in inputs.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+<p>Motivo: {{ inputs.reason }}. Prova: {{ inputs.reference }}.</p>
+<button class="btn">Confirmar prova revista</button>
+</form>
+{% else %}
+<form method="post" action="/pending/proof/{{ kind }}/{{ detail.occurrence.id }}/review">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="context_id" value="{{ active_context_id }}">
+<label>Posição observada <input name="position" maxlength="120" required></label>
+<label>Artigo observado <input name="article" maxlength="120" required></label>
+<label>Lote observado <input name="lot" maxlength="120" required></label>
+<label>Carga comprovada <input name="load" maxlength="120" required></label>
+<label>Tipo observado <select name="stacked"><option value="0">Normal</option><option value="1">Sobreposto</option></select></label>
+<label>Quantidade observada <input type="number" min="1" name="quantity" required></label>
+<label>Referência da prova física e comercial <input name="reference" maxlength="2000" required></label>
+<label>Motivo <input name="reason" maxlength="2000" required></label>
+<button class="btn">Rever prova</button>
+</form>
+{% endif %}
+{% endblock %}

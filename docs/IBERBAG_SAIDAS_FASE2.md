@@ -40,11 +40,10 @@ clientes.
 
 ## Limites deste incremento
 
-Continuam pendentes a localização e reatribuição física de material atribuído
-a pendentes, a resolução das ocorrências comerciais herdadas da Fase 1, as
-revisões de saídas confirmadas com alterações de identidade ou quantidade, a
-substituição de lote, a expedição parcial com decisão sobre faltas físicas e a
-revisão de Excel já confirmado. O circuito conserva o bloqueio nesses casos.
+Continuam pendentes as revisões de saídas confirmadas com alterações de
+identidade ou quantidade, a substituição de lote, a expedição parcial com
+decisão sobre faltas físicas e a revisão de Excel já confirmado. O circuito
+conserva o bloqueio nos casos que exigem essas operações.
 A ordem física do percurso Mercadona depende da configuração aprovada do
 armazém. Mantêm-se a ordem de destinos configurada e o PDF A4 único.
 
@@ -87,3 +86,28 @@ recolha correspondente na mesma transação PostgreSQL, mesmo com o
 carregamento em aberto. O restauro na revisão `ddn_0033` verifica os
 eventos nos dois sentidos. Os circuitos legados conservam os seus registos
 originais e a proteção do compromisso comercial.
+
+## Fase 2B
+
+Novas atribuições Iberbag começam no Chão. Atribuições históricas sem
+posição confirmada ficam por localizar até o escritório conferir a origem,
+a identificação e a quantidade. As posições em estante exigem catálogo
+partilhado reconciliado e capacidade física livre. Os conjuntos sobrepostos
+ficam no Chão e contam em unidades indivisíveis.
+
+O livro `ddn_0034` guarda cada arrumação, transferência e decisão. Em
+Pendentes → Paletes de clientes, o operador pode registar movimentos físicos
+e recolhas autorizadas. O escritório revê o saldo e as encomendas compatíveis
+antes de reatribuir, cancelar com bloqueio ou disponibilizar após conferência.
+Uma reatribuição conserva a posição e só uma disponibilização explícita cria
+stock livre, na posição comprovada. A revisão considera os relógios físicos e
+os saldos apresentados. Os registos originais e os PDFs continuam consultáveis.
+
+A prova de uma ocorrência liga a identidade, o tipo, a contagem, a posição e
+o documento à atribuição ou ao grupo descontado. Para material descontado, a
+prova confirma a presença integral na posição original e conserva o
+compromisso. Resoluções administrativas legadas ficam no histórico e
+exigem prova específica antes de concluir uma saída ainda em aberto.
+Material de origem ambígua, recolhido ou com carregamento
+concluído permanece dependente de reconciliação do circuito aplicável.
+O backup cifrado concilia as provas, os movimentos, o crédito e a ocupação.

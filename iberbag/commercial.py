@@ -102,6 +102,9 @@ def line_prepared(db,line_id):
 
 
 def satisfied(db,pending_id):
+    from .iberbag_allocations import available
+    if available(db):
+        return db.scalar(select(func.ddn_iberbag_pending_balance(1,pending_id)))
     return db.scalar(select(func.coalesce(func.sum(PendingAllocation.quantidade),0)).where(PendingAllocation.pending_id==pending_id))
 
 
@@ -355,9 +358,14 @@ def archive_legacy_receipt(db,actor,receipt_id):
 
 
 def outstanding_group(db,artigo,lote,carga):
-    return db.scalar(select(PendingAllocation.id).join(ReceiptLine,ReceiptLine.id==PendingAllocation.receipt_line_id).join(
+    from .iberbag_allocations import available
+    query = select(PendingAllocation.id).join(ReceiptLine,ReceiptLine.id==PendingAllocation.receipt_line_id).join(
         Receipt,Receipt.id==ReceiptLine.receipt_id).outerjoin(AllocationCollection,AllocationCollection.allocation_id==PendingAllocation.id).where(
-        ReceiptLine.artigo==artigo,ReceiptLine.lote==lote,Receipt.code==carga,AllocationCollection.allocation_id.is_(None)).limit(1))
+        ReceiptLine.artigo==artigo,ReceiptLine.lote==lote,Receipt.code==carga,AllocationCollection.allocation_id.is_(None))
+    if available(db):
+        marked = func.ddn_iberbag_allocation_positions(PendingAllocation.id).table_valued('pending_id','local','units')
+        query = query.where(select(marked.c.units).correlate(PendingAllocation).exists())
+    return db.scalar(query.limit(1))
 
 
 def invalidate_group_counts(db,allocation):
@@ -376,6 +384,9 @@ def record_collection(db,actor,allocation_id,reason):
     if db.get(AllocationCollection,allocation_id):return allocation_id
     from .receipt_corrections import require_line_clear
     require_line_clear(db, item.receipt_line_id)
+    from .iberbag_allocations import available, collect_legacy_entry_point
+    if available(db):
+        return collect_legacy_entry_point(db, actor, item, reason)
     db.add(AllocationCollection(allocation_id=allocation_id,reason=reason,actor=actor.username))
     invalidate_group_counts(db,item)
     db.add(Audit(username=actor.username,action='RECOLHA_PENDENTE',details=f'Atribuição {allocation_id}; {reason}; sem movimento de stock.'))

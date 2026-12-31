@@ -335,6 +335,10 @@ def validate_shared_snapshot(data):
                 if len(goods)!=1 or goods[0]['id']!=state['stock_id'] or goods[0]['context_id']!=state['context_id']:invalid()
             elif state['state'] in ('pending_putaway','pending_transfer','awaiting_collection') and goods:invalid()
             if state['state']=='pending_putaway':
+                if state['source_kind']=='iberbag_allocation':
+                    if state['context_id']!=1 or state['stock_id'] is not None:invalid()
+                    # The allocation replay checks the matching shared-rack ledger and balance.
+                    continue
                 if state['source_kind']=='iberbag_container':
                     moves=[r for r in data.get('iberbag_container_movements',[]) if
                            r['pallet_id']==state['source_id'] and r['context_id']==state['context_id']

@@ -440,7 +440,7 @@ def test_migration_0028_reapplies_least_privilege_and_existing_holds(pg_database
             sql.Identifier(role), sql.Literal(password)).as_string())
     runtime = create_engine(owner.url.set(username=role, password=password))
     try:
-        assert apply_upgrade(owner, folder)['revision'] == 'ddn_0033'
+        assert apply_upgrade(owner, folder)['revision'] == 'ddn_0034'
         with owner.begin() as conn:
             assert transfer.archive_inventory(conn, original['inventory']) == original['inventory']
             grant_runtime(conn, role, True)

@@ -1,7 +1,7 @@
 """Explicit maintenance-only runtime grants; never create roles or persist passwords."""
 import argparse
 import re
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 IMMUTABLE = {'iberbag_container_receipts', 'iberbag_container_pallets', 'iberbag_container_movements','cosmo_packings','cosmo_packing_actions','cosmo_packing_documents','cosmo_receptions','cosmo_pallets','cosmo_operations','cosmo_reviews','physical_locations','physical_location_access','physical_location_events','alcobre_inventory_checks','alcobre_inventory_reviews','alcobre_inventory_operations','alcobre_inventory_documents','alcobre_dispatch_revisions','alcobre_dispatch_operations','alcobre_dispatch_events','alcobre_dispatch_documents','alcobre_owners','alcobre_reviews','alcobre_actions','alcobre_bobines','alcobre_placements','nkt_inventory_checks','nkt_inventory_reviews','nkt_inventory_incidents','nkt_plan_revisions','nkt_operations','nkt_corrections','nkt_stock_events','nkt_documents','nkt_receiving_reviews','nkt_containers','nkt_owners','nkt_reviews','nkt_pallets','valmet_import_drafts','valmet_import_revisions','valmet_import_confirmations','audit', 'dispatch_documents', 'receipt_documents', 'stock_adjustments',
              'lot_resolutions', 'preparation_completions', 'preparation_compensations',
@@ -13,6 +13,8 @@ IMMUTABLE = {'iberbag_container_receipts', 'iberbag_container_pallets', 'iberbag
              'valmet_rolls','valmet_roll_events','valmet_counts','valmet_control_moves','valmet_inventory_decisions','valmet_control_documents'}
 IMMUTABLE |= {'receipt_corrections', 'receipt_correction_documents', 'receipt_occurrence_proofs', 'receipt_putaway_replacements'}
 IMMUTABLE |= {'iberbag_dispatch_seeds', 'iberbag_dispatch_numbers', 'iberbag_pending_decisions', 'iberbag_loading_events', 'iberbag_pick_collections', 'iberbag_pick_proofs'}
+IBERBAG_PHASE_2B_BOOKS = {'iberbag_allocation_events', 'iberbag_discount_proofs'}
+IMMUTABLE |= IBERBAG_PHASE_2B_BOOKS
 READ_ONLY = {'cosmo_packing_states','cosmo_packing_lines','cosmo_packing_picks','cosmo_packing_ledger','cosmo_packing_moves','physical_staging_areas','physical_staging_positions','physical_staging_events','cosmo_states','physical_location_state','alcobre_owners','nkt_owners','valmet_owners','valmet_positions','valmet_rolls','valmet_roll_states'}
 READ_ONLY.add('receipt_occurrence_resolutions')
 
@@ -49,10 +51,13 @@ def validate_runtime(connection, role=None):
             AND o.owner=:oid'''), {'oid':oid}):
         raise ValueError('Conta web não pode ser owner de objetos, mesmo fora do esquema corrente.')
     schema = connection.scalar(text('SELECT current_schema()'))
+    missing_new_book = IBERBAG_PHASE_2B_BOOKS - set(inspect(connection).get_table_names())
+    if missing_new_book and connection.scalar(text("SELECT count(*) FROM alembic_version WHERE version_num='ddn_0034'")):
+        raise ValueError('A base está sem os livros obrigatórios de reconciliação comercial.')
     quote = connection.dialect.identifier_preparer.quote
     # Check effective privileges, including PUBLIC and grants external to this
     # tool. SQL triggers and restricted grants protect immutable history together.
-    for table in sorted(IMMUTABLE):
+    for table in sorted(IMMUTABLE - missing_new_book):
         relation = quote(schema) + '.' + quote(table)
         for privilege in ('UPDATE','DELETE','TRUNCATE'):
             if connection.scalar(text('SELECT has_table_privilege(:r,:t,:p)'),
@@ -60,7 +65,7 @@ def validate_runtime(connection, role=None):
                 raise ValueError('Conta web não pode modificar/apagar histórico ou atribuições físicas.')
     # No grant option, DDL/maintenance privilege or sequence UPDATE is required.
     from .database import Base
-    for table in sorted(set(Base.metadata.tables) | {'alembic_version'}):
+    for table in sorted((set(Base.metadata.tables) | {'alembic_version'}) - missing_new_book):
         relation = quote(schema) + '.' + quote(table)
         allowed = ('SELECT',) if table in READ_ONLY|{'alembic_version'} else (('SELECT','INSERT') if table in IMMUTABLE else ('SELECT','INSERT','UPDATE','DELETE'))
         if table in READ_ONLY and any(connection.scalar(text('SELECT has_table_privilege(:r,:t,:p)'),{'r':role,'t':relation,'p':privilege}) for privilege in ('INSERT','UPDATE','DELETE')):
@@ -87,7 +92,8 @@ def grant_runtime(connection, role, apply=False):
                   f'REVOKE CREATE ON SCHEMA {q(schema)} FROM {q(role)}',
                   f'REVOKE ALL ON ALL TABLES IN SCHEMA {q(schema)} FROM {q(role)}',
                   f'REVOKE ALL ON ALL SEQUENCES IN SCHEMA {q(schema)} FROM {q(role)}']
-    for name in sorted(Base.metadata.tables):
+    missing_new_book = IBERBAG_PHASE_2B_BOOKS - set(inspect(connection).get_table_names())
+    for name in sorted(set(Base.metadata.tables) - missing_new_book):
         permissions = 'SELECT' if name in READ_ONLY else ('SELECT, INSERT' if name in IMMUTABLE else 'SELECT, INSERT, UPDATE, DELETE')
         statements.append(f'GRANT {permissions} ON {q(schema)}.{q(name)} TO {q(role)}')
     statements += [f'GRANT SELECT ON {q(schema)}.alembic_version TO {q(role)}',
@@ -102,7 +108,8 @@ def grant_runtime(connection, role, apply=False):
         statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.ddn_receipt_transferred_origin(integer,integer,integer) TO {q(role)}')
     if connection.scalar(text("SELECT to_regprocedure('ddn_receipt_count_clock(integer,text,integer)')")):
         statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.ddn_receipt_count_clock(integer,text,integer) TO {q(role)}')
-    for function in ('ddn_iberbag_committed(text,text,text,boolean,integer)', 'ddn_iberbag_number_taken(text)'):
+    for function in ('ddn_iberbag_committed(text,text,text,boolean,integer)', 'ddn_iberbag_number_taken(text)',
+                     'ddn_iberbag_pending_balance(integer,integer)', 'ddn_iberbag_allocation_positions(integer)'):
         if connection.scalar(text("SELECT to_regprocedure(:function)"), {'function':function}):
             statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.{function} TO {q(role)}')
     if apply:

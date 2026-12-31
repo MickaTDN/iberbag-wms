@@ -235,7 +235,7 @@ def test_upgrade_preserves_legacy_resolution_but_reopens_unproven_allocation(pg_
     before=backup.backup(engine,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)
     target=pg_databases(restricted=True)
     assert backup.restore(target,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,folder)['revision']=='ddn_0033'
+    assert apply_upgrade(engine,folder)['revision']=='ddn_0034'
     with engine.connect() as conn:
         assert transfer.archive_inventory(conn,before['inventory']) == before['inventory']
     with Session(engine) as db:

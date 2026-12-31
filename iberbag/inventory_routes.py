@@ -44,15 +44,24 @@ def incidents(request:Request,page:int=1,db:Session=Depends(database)):
     user,sess=identity(request,db)
     if not user:return redirect('/login')
     page=max(1,page)
+    from .iberbag_allocations import available
+    phase_two_b=available(db)
+    from .iberbag_loading import state as loading_state
+    from .database import IberbagDiscountProof, PreparationCompletion, PreparationCompensation
     cases=db.scalars(select(StockIncident).order_by(StockIncident.id.desc()).offset((page-1)*50).limit(50)).all()
     rows=[]
     for case in cases:
         pick=db.get(DispatchPick,case.pick_id) if case.pick_id else None
         line=db.get(DispatchLine,pick.line_id) if pick else None
         scope=db.get(InventoryScope,case.scope_id) if case.scope_id else None
-        rows.append(dict(case=case,pick=pick,line=line,scope=scope))
+        order=db.get(DispatchOrder,line.order_id) if line else None
+        discounted=bool(order and order.office and order.status=='confirmed')
+        unproven=bool(phase_two_b and discounted and case.status=='resolved' and not loading_state(db,order.id)
+            and not db.get(PreparationCompletion,order.id) and not db.get(PreparationCompensation,order.id)
+            and not db.scalar(select(IberbagDiscountProof.id).where(IberbagDiscountProof.incident_id==case.id)))
+        rows.append(dict(case=case,pick=pick,line=line,scope=scope,discounted=discounted,unproven=unproven))
     pending=db.scalars(select(DispatchOrder).where(DispatchOrder.status.in_(('draft','ready','checked','blocked'))).order_by(DispatchOrder.id)).all()
-    return render(request,'incidents.html',context(request,user,sess,rows=rows,pending=pending,page=page))
+    return render(request,'incidents.html',context(request,user,sess,rows=rows,pending=pending,page=page,phase_two_b=phase_two_b))
 
 
 @router.post('/inventory/incidents')

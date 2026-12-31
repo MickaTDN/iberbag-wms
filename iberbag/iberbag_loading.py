@@ -17,7 +17,7 @@ def available(db):
         schema = inspect(db.connection())
         present = schema.has_table('iberbag_loading_events')
         if not present and schema.has_table('alembic_version') and db.scalar(text(
-            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0031','ddn_0032','ddn_0033')"
+            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0031','ddn_0032','ddn_0033','ddn_0034')"
         )):
             raise ReceivingError('A base está sem o livro obrigatório de saídas Iberbag.', 503)
         db.info['iberbag_loading'] = present

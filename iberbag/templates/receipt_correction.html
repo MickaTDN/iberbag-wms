@@ -18,7 +18,7 @@
 {% for row in candidates %}
 {% if row.choices %}
 <h2>Encomendas concorrentes</h2>
-<ul>{% for choice in row.choices %}<li>#{{ choice.id }}{% if choice.line_id %}.{{ choice.line_id }}{% endif %} · {{ choice.reference }} · {{ choice.customer }} {{ choice.destination }} · {{ choice.date or 'Data por confirmar' }} · {{ choice.lot or 'Só artigo' }} · {{ choice.balance }} pendentes{% if not choice.eligible %} · prioridade posterior{% endif %}</li>{% endfor %}</ul>
+<ul>{% for choice in row.choices %}<li>#{{ choice.id }}{% if choice.line_id %}.{{ choice.line_id }}{% endif %}{% if choice.pending_id %}.{{ choice.pending_id }}{% endif %} · {{ choice.reference }} · {{ choice.customer }} {{ choice.destination }} · {{ choice.date or 'Data por confirmar' }} · {{ choice.lot or 'Só artigo' }} · {{ choice.balance }} pendentes{% if not choice.eligible %} · prioridade posterior{% endif %}</li>{% endfor %}</ul>
 <label>Escolhas administrativas por ordem <input name="choices" placeholder="Ex.: 12, 15.21"></label>
 {% elif row.order %}<p>{{ row.quantidade }} unidades para {{ row.order.reference }} · {{ row.customer }}.</p>{% endif %}
 {% endfor %}

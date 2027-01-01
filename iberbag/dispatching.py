@@ -27,7 +27,7 @@ def availability(db, artigo, lote, stacked=False):
     reserved = db.scalar(select(func.coalesce(func.sum(DispatchPick.quantidade), 0)).join(
         DispatchLine).join(DispatchOrder).join(Stock, Stock.id == DispatchPick.stock_id).where(
         DispatchLine.artigo == artigo, DispatchLine.lote == lote, DispatchLine.stacked == stacked,
-        DispatchOrder.status.in_(ACTIVE), eligible_stock(db)))
+        DispatchOrder.status.in_(ACTIVE), eligible_stock(db), pick_stock_clear(db)))
     return {'total': total, 'reserved': reserved, 'free': max(0, total - reserved)}
 
 

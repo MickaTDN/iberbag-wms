@@ -8,7 +8,7 @@ from sqlalchemy import inspect, select, text
 
 from . import commercial, dispatching, iberbag_loading
 from .database import (Audit, CustomerPending, DispatchDocument, DispatchLine, DispatchOrder, IberbagDispatchMove,
-                       IberbagDispatchRevision, PreparationCompensation, Stock, now_utc)
+                       IberbagDispatchRevision, PreparationCompensation, Stock, StockIncident, now_utc)
 from .inventorying import clock
 from .lots import resolve
 from .physical_locations import common_state
@@ -16,7 +16,7 @@ from .receiving import (ReceivingError, canonical_location, office_only, operati
                         request_key, required, required_note)
 
 DOCUMENTS = {'revise', 'partial', 'cancel', 'loaded'}
-OFFICE = {'revise', 'partial', 'cancel', 'reopen', 'verify'}
+OFFICE = {'revise', 'partial', 'cancel', 'reopen', 'verify', 'vacate'}
 
 
 def available(db):
@@ -32,6 +32,13 @@ def latest(db, order_id):
         return None
     return db.scalar(select(IberbagDispatchRevision).where(IberbagDispatchRevision.order_id==order_id)
                      .order_by(IberbagDispatchRevision.id.desc()).limit(1))
+
+
+def physical_proofs(db):
+    if 'dispatch_physical_proofs' not in db.info:
+        db.info['dispatch_physical_proofs']=bool(available(db) and db.scalar(
+            text("SELECT to_regprocedure('ddn_iberbag_rack_vacancies(integer)') IS NOT NULL")))
+    return db.info['dispatch_physical_proofs']
 
 
 def rows(db, function, order_id):
@@ -50,7 +57,9 @@ def describe(db, order_id):
     previous=latest(db,order_id)
     groups=rows(db,'ddn_iberbag_revision_groups',order_id)
     incidents=rows(db,'ddn_iberbag_revision_open',order_id)
+    vacancies=rows(db,'ddn_iberbag_rack_vacancies',order_id) if physical_proofs(db) else []
     return dict(order=order,legacy=legacy,previous=previous,original=original,groups=groups,incidents=incidents,
+                vacancies=vacancies,
                 lines={l.id:l for l in dispatching.lines(db,order_id)},stage=previous.stage if previous else legacy.kind)
 
 
@@ -62,7 +71,7 @@ def normalize(action, reason, physical, removals=(), additions=()):
     for item in removals:
         key=required(item.get('group'),'Grupo')
         kind=item.get('kind')
-        if key in keys or kind not in ('return','missing','collect','report','verify'):
+        if key in keys or kind not in ('return','missing','collect','report','verify','vacate'):
             raise ReceivingError('Indicar uma operação por grupo.',400)
         keys.add(key)
         pending_lot=(item.get('pending_lot') or '').strip()
@@ -99,13 +108,14 @@ def validate_place(db, location, stock, units):
 def review_movements(db, view, command):
     chosen=[]
     groups={g['group_key']:dict(g) for g in view['groups']}
+    vacancies={g['group_key']:g for g in view['vacancies']}
     incidents=defaultdict(list)
     for item in view['incidents']:
         incidents[item['group_key']].append(item)
     stock_seen={}
     for item in command['moves']:
         key, kind, amount=item['group'],item['kind'],item['quantity']
-        group=groups.get(key)
+        group=vacancies.get(key) if kind=='vacate' else groups.get(key)
         stage=view['stage']
         if not group or group['quantity']<amount:
             raise ReceivingError('A quantidade ou o grupo mudou. Rever a preparação.')
@@ -118,7 +128,10 @@ def review_movements(db, view, command):
                     lot=group['lot'],load=group['load'],location=source,kind=kind,collected=group['collected'],
                     evidence=item['evidence'],observed_location=source,outcome=item['outcome'],incident_id=None,report_id=None,
                     pending_lot=item.get('pending_lot'))
-        if kind=='return':
+        if kind=='vacate':
+            if amount!=group['quantity'] or canonical_location(db,item['location'])!=source or item['outcome']:
+                raise ReceivingError('A prova de estante vazia deve identificar a posição retida e o grupo original.')
+        elif kind=='return':
             target=canonical_location(db,item['location'])
             validate_place(db,target,stock,amount)
             if not group['collected'] and target!=source:
@@ -130,18 +143,26 @@ def review_movements(db, view, command):
             group['quantity']-=amount
         elif kind in ('missing','verify'):
             matching=[i for i in incidents[key] if i['quantity']==amount]
-            if len(matching)!=1 or canonical_location(db,item['location'])!=source:
-                raise ReceivingError('Indicar a posição original e a quantidade da divergência em aberto.')
-            if kind=='verify' and (group['collected'] or item['outcome']):
-                raise ReceivingError('A verificação de presença exige material ainda não recolhido no local original.')
+            already_collected=group['collected']
+            observed='Chão' if already_collected and physical_proofs(db) else source
+            if len(matching)!=1 or canonical_location(db,item['location'])!=observed:
+                raise ReceivingError('Indicar o local da conferência física e a quantidade da divergência em aberto.')
+            incident,=matching
+            legacy_incident=db.get(StockIncident,incident['incident_id']) if incident['incident_id'] else None
+            observed_after_reopening=incident['report_id'] is not None or (
+                legacy_incident and view['legacy'].kind=='reopened' and legacy_incident.created_at>=view['legacy'].created_at
+            )
+            if kind=='verify' and (item['outcome'] or already_collected and not (
+                stage=='reopened' and physical_proofs(db) and command['physical'] and observed_after_reopening
+            )):
+                raise ReceivingError('A verificação após recolha exige uma ocorrência do carregamento reaberto e conferência presencial explícita.')
             if kind=='missing' and item['outcome'] not in ('pending','cancel','replace'):
                 raise ReceivingError('Decidir explicitamente o destino da falta.')
             if item['outcome']=='pending' and (
                 not item.get('pending_lot') or resolve(db,item['pending_lot'])!=view['lines'][group['line_id']].artigo
             ):
                 raise ReceivingError('Indicar explicitamente um lote reconciliado do artigo da encomenda.')
-            incident,=matching
-            record.update(incident_id=incident['incident_id'],report_id=incident['report_id'])
+            record.update(incident_id=incident['incident_id'],report_id=incident['report_id'],observed_location=observed)
             incidents[key].remove(incident)
             if kind=='missing':
                 group['quantity']-=amount
@@ -206,15 +227,18 @@ def review(db, actor, order_id, command):
     if action=='reopen':
         if before!='loaded' or not command['physical']:
             raise ReceivingError('Confirmar expressamente que o camião ainda não saiu.')
+    elif action=='vacate':
+        if not physical_proofs(db) or not command['physical']:
+            raise ReceivingError('Confirmar expressamente no local que a estante está totalmente vazia.')
     elif before not in ('confirmed','reopened'):
         raise ReceivingError('O carregamento exige reabertura autorizada ou já está cancelado.')
     if action in ('partial','loaded') and not command['physical']:
         raise ReceivingError('Confirmar fisicamente o carregamento revisto.')
     allowed={'revise':{'missing','return'},'partial':{'missing','return'},'cancel':{'missing','return'},
-             'collect':{'collect'},'report':{'report'},'verify':{'verify'},'loaded':set(),'reopen':set()}
+             'collect':{'collect'},'report':{'report'},'verify':{'verify'},'vacate':{'vacate'},'loaded':set(),'reopen':set()}
     if any(item['kind'] not in allowed[action] for item in command['moves']) or (command['additions'] and action!='revise'):
         raise ReceivingError('Os movimentos não correspondem à operação revista.')
-    if action in ('collect','report','verify') and len(command['moves'])!=1:
+    if action in ('collect','report','verify','vacate') and len(command['moves'])!=1:
         raise ReceivingError('Selecionar apenas um grupo para a ação física.')
     if action=='revise' and not (command['moves'] or command['additions']):
         raise ReceivingError('Indicar os movimentos que devem mudar.')
@@ -234,7 +258,7 @@ def review(db, actor, order_id, command):
     places={m['observed_location'] or m['location'] for m in chosen+additions}|{g['location'] for g in view['groups']}
     clocks={local:clock(db,local) for local in sorted(places)}
     version=view['previous'].id if view['previous'] else 0
-    evidence=[order_id,actor.id,view['legacy'].id,version,command,view['groups'],view['incidents'],
+    evidence=[order_id,actor.id,view['legacy'].id,version,command,view['groups'],view['incidents'],view['vacancies'],
               chosen,additions,clocks,stock_seen,[(p.id,b,d.id if d else None) for p,b,d in pending]]
     return dict(view=view,chosen=chosen,additions=additions,remaining=remaining,pending=pending,
                 digest=fingerprint(evidence),version=version)

@@ -19,7 +19,7 @@
 <input type="hidden" name="choose_line" value="{{ choice_conflict.line.id }}">
 <label>{{ choice_conflict.line.artigo }} / {{ choice_conflict.line.lote }} · {{ choice_conflict.quantidade }} por atribuir
 <select name="pending_selection" required><option value="">Selecionar encomenda</option>
-{% for order in choice_conflict.choices if order.eligible %}<option value="{{ order.id }}.{{ order.line_id }}">#{{ order.id }} · {{ order.reference }} · {{ order.customer }} {{ order.destination }} · {{ order.date or 'Data por confirmar' }} · {{ order.lot or 'Só artigo' }} · {{ order.balance }} pendentes</option>{% endfor %}
+{% for order in choice_conflict.choices if order.eligible %}<option value="{{ order.id }}.{{ order.line_id }}.{{ order.pending_id }}">#{{ order.id }} · {{ order.reference }} · {{ order.customer }} {{ order.destination }} · {{ order.date or 'Data por confirmar' }} · {{ order.lot or 'Só artigo' }} · {{ order.balance }} pendentes</option>{% endfor %}
 </select></label>
 {% endif %}
 {% else %}

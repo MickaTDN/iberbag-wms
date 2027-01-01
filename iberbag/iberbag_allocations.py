@@ -26,7 +26,7 @@ def available(db):
         connection = db.connection()
         found = inspect(connection).has_table(IberbagAllocationEvent.__tablename__)
         if not found and inspect(connection).has_table('alembic_version') and db.scalar(text(
-            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0034','ddn_0035','ddn_0036')"
+            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0034','ddn_0035','ddn_0036','ddn_0037')"
         )):
             raise ReceivingError('A base está sem o livro obrigatório de atribuições físicas.', 503)
         db.info['iberbag_allocations_available'] = found
@@ -176,6 +176,8 @@ def confirm(db, actor, allocation_id, key, data, digest):
 
 def validate_snapshot(data):
     """Replay assignment events and reconcile the independent shared-rack ledger."""
+    revisions={row['id']:row for row in data.get('iberbag_dispatch_revisions',())}
+    changes={row['id']:row for row in data.get('iberbag_dispatch_moves',()) if row['kind']=='missing'}
     ledger = data['iberbag_allocation_events']
     rack_events = defaultdict(list)
     for row in data['physical_location_events']:
@@ -269,10 +271,19 @@ def validate_snapshot(data):
             balances[old]-=amount
         if kind=='reassign':
             target = pending.get(new)
-            if not target or old==new:
+            if not target or old==new or target['created_at']>event['created_at']:
                 invalid(ident)
             target_line = lines[target['line_id']]
-            if (target_line['artigo']!=origin['artigo'] or target_line['lote'] not in ('',origin['lote'])
+            effective_lot=target_line['lote']
+            if target.get('revision_move_id') is not None:
+                change=changes.get(target['revision_move_id'])
+                header=revisions.get(change['revision_id']) if change else None
+                if (not change or not header or change['context_id']!=1 or change['line_id']!=target_line['id']
+                        or change['outcome']!='pending' or not change['pending_lot']
+                        or target['created_at']!=header['created_at'] or header['created_at']>event['created_at']):
+                    invalid(ident)
+                effective_lot=change['pending_lot']
+            if (target_line['artigo']!=origin['artigo'] or effective_lot not in ('',origin['lote'])
                     or target_line['stacked']!=stacked):
                 invalid(ident)
             balances[new]+=amount

@@ -19,6 +19,7 @@ IMMUTABLE |= IBERBAG_PHASE_2B_BOOKS | IBERBAG_PHASE_2C_BOOKS
 RELEASED_COMPENSATION = 'ddn_iberbag_released_compensation(integer,text,text,text,text,boolean,integer,integer)'
 REVISION_FUNCTIONS = ('ddn_iberbag_revision_groups(integer)', 'ddn_iberbag_revision_open(integer)',
                       'ddn_iberbag_revision_lot(text)')
+PHYSICAL_PROOF_FUNCTIONS = ('ddn_iberbag_rack_vacancies(integer)', 'ddn_iberbag_dispatch_stock_clear(integer,boolean)')
 READ_ONLY = {'cosmo_packing_states','cosmo_packing_lines','cosmo_packing_picks','cosmo_packing_ledger','cosmo_packing_moves','physical_staging_areas','physical_staging_positions','physical_staging_events','cosmo_states','physical_location_state','alcobre_owners','nkt_owners','valmet_owners','valmet_positions','valmet_rolls','valmet_roll_states'}
 READ_ONLY.add('receipt_occurrence_resolutions')
 
@@ -60,13 +61,15 @@ def validate_runtime(connection, role=None):
     versions = set(connection.execute(text('SELECT version_num FROM alembic_version')).scalars())
     required = set()
     functions = ()
-    if versions & {'ddn_0034','ddn_0035','ddn_0036'}:
+    if versions & {'ddn_0034','ddn_0035','ddn_0036','ddn_0037'}:
         required |= IBERBAG_PHASE_2B_BOOKS
-    if versions & {'ddn_0035','ddn_0036'}:
+    if versions & {'ddn_0035','ddn_0036','ddn_0037'}:
         functions += (RELEASED_COMPENSATION,)
-    if 'ddn_0036' in versions:
+    if versions & {'ddn_0036','ddn_0037'}:
         required |= IBERBAG_PHASE_2C_BOOKS
         functions += REVISION_FUNCTIONS
+    if 'ddn_0037' in versions:
+        functions += PHYSICAL_PROOF_FUNCTIONS
     if required - tables:
         raise ValueError('A base está sem os livros obrigatórios de reconciliação comercial.')
     for table in sorted(required):
@@ -137,7 +140,7 @@ def grant_runtime(connection, role, apply=False):
         statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.ddn_receipt_count_clock(integer,text,integer) TO {q(role)}')
     for function in ('ddn_iberbag_committed(text,text,text,boolean,integer)', 'ddn_iberbag_number_taken(text)',
                      'ddn_iberbag_pending_balance(integer,integer)', 'ddn_iberbag_allocation_positions(integer)',
-                     RELEASED_COMPENSATION, *REVISION_FUNCTIONS):
+                     RELEASED_COMPENSATION, *REVISION_FUNCTIONS, *PHYSICAL_PROOF_FUNCTIONS):
         if connection.scalar(text("SELECT to_regprocedure(:function)"), {'function':function}):
             statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.{function} TO {q(role)}')
     if apply:

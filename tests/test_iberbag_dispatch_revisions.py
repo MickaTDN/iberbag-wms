@@ -35,7 +35,7 @@ def test_ddn35_upgrade_requires_maintenance_grants(restricted_web,pg_databases,t
     _,owner,runtime,role,_,_=restricted_web
     folder=tmp_path/'backup'
     reconciled(owner,pg_databases,folder)
-    assert apply_upgrade(owner,folder)['revision']=='ddn_0036'
+    assert apply_upgrade(owner,folder)['revision']=='ddn_0037'
     with runtime.connect() as conn, pytest.raises(ValueError,match='Privilégios runtime incompletos'):
         validate_runtime(conn)
     with owner.begin() as conn:

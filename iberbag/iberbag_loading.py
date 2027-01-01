@@ -17,7 +17,7 @@ def available(db):
         schema = inspect(db.connection())
         present = schema.has_table('iberbag_loading_events')
         if not present and schema.has_table('alembic_version') and db.scalar(text(
-            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0031','ddn_0032','ddn_0033','ddn_0034','ddn_0035','ddn_0036')"
+            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0031','ddn_0032','ddn_0033','ddn_0034','ddn_0035','ddn_0036','ddn_0037')"
         )):
             raise ReceivingError('A base está sem o livro obrigatório de saídas Iberbag.', 503)
         db.info['iberbag_loading'] = present
@@ -93,12 +93,15 @@ def collections(db, plan):
         IberbagPickCollection.pick_id.in_([pick.id for pick in plan])))}
 
 
-def pick_stock_clear(db):
-    from sqlalchemy import true
+def pick_stock_clear(db, *, include_rack=True):
+    from sqlalchemy import func, true
     from .database import Stock
+    from .iberbag_dispatch_revisions import physical_proofs
 
     if not available(db):
         return true()
+    if physical_proofs(db):
+        return func.ddn_iberbag_dispatch_stock_clear(Stock.__table__.c.id,include_rack)
     incidents=StockIncident.__table__.c
     picks=DispatchPick.__table__.c
     lines=DispatchLine.__table__.c
@@ -115,7 +118,9 @@ def require_clear_pick(db, pick):
     from .receipt_corrections import require_stock_clear
     require_stock_clear(db, pick.stock_id)
     from .database import Stock
-    if db.scalar(select(Stock.id).where(Stock.id==pick.stock_id, ~pick_stock_clear(db))):
+    # This operation is consuming its own reservation. The position and
+    # source are checked separately against the physical projection.
+    if db.scalar(select(Stock.id).where(Stock.id==pick.stock_id, ~pick_stock_clear(db,include_rack=False))):
         raise ReceivingError('A palete está bloqueada por divergência de recolha.')
 
 

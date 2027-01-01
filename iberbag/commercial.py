@@ -243,43 +243,36 @@ def office_incoming_plan(db, groups, choices=None, *, preview=True):
             if not matching:
                 result.append(dict(line=received, pending=None, order=None, customer='', destination='', quantidade=left))
                 break
-            orders = {d['order'].id for d in matching}
             broad_conflict = len({bool(d['lot']) for d in matching}) > 1 or any(not d['date'] for d in matching)
             if broad_conflict:
-                eligible = orders
+                eligible = matching
             else:
                 first_date = min(d['date'] for d in matching)
-                eligible = {d['order'].id for d in matching if d['date'] == first_date}
-            manual = len(eligible) > 1 or (broad_conflict and len({bool(d['lot']) for d in matching}) > 1)
-            if manual:
+                eligible = [d for d in matching if d['date']==first_date]
+            if len(eligible)>1:
                 if preview and not supplied:
+                    eligible_ids={d['pending'].id for d in eligible}
                     options = [dict(id=d['order'].id, reference=d['order'].reference, customer=d['info'].customer,
                                     date=d['date'], lot=d['lot'], destination=d['line'].destination,
-                                    line_id=d['line'].id,balance=d['balance'],
-                                    eligible=d['order'].id in eligible) for d in matching]
+                                    line_id=d['line'].id,pending_id=d['pending'].id,balance=d['balance'],
+                                    eligible=d['pending'].id in eligible_ids) for d in matching]
                     result.append(dict(line=received, choices=options, quantidade=left))
                     return result
                 selection = supplied.pop(0) if supplied else None
-                selected, selected_line = selection if isinstance(selection, tuple) else (selection,None)
-                if selected not in eligible or (selected_line is not None and not any(
-                    d['order'].id==selected and d['line'].id==selected_line for d in matching
-                )):
-                    raise ReceivingError('Rever e selecionar administrativamente uma encomenda pendente elegível.')
+                fields=selection if isinstance(selection,tuple) else (selection,)
+                candidates=[d for d in eligible if (d['order'].id,d['line'].id,d['pending'].id)[:len(fields)]==fields]
+                if len(candidates)!=1:
+                    raise ReceivingError('Rever e selecionar administrativamente um pendente elegível.')
                 used.add(received.id)
-                if selected_line is None and len({bool(d['lot']) for d in matching if d['order'].id == selected}) > 1:
-                    raise ReceivingError('Há linhas por artigo e por lote na mesma encomenda. Selecionar a linha explicitamente.')
+                demand=candidates[0]
             else:
-                selected = next(iter(eligible))
-                selected_line = None
-            for d in matching:
-                if d['order'].id != selected or (selected_line is not None and d['line'].id != selected_line) or not left:
-                    continue
-                take = min(left, d['balance'])
-                left -= take
-                d['balance'] -= take
-                result.append(dict(line=received, dispatch_line=d['line'], pending=d['pending'],
-                                   order=d['order'], customer=d['info'].customer,
-                                   destination=d['line'].destination, quantidade=take))
+                demand=eligible[0]
+            take = min(left,demand['balance'])
+            left -= take
+            demand['balance'] -= take
+            result.append(dict(line=received,dispatch_line=demand['line'],pending=demand['pending'],
+                               order=demand['order'],customer=demand['info'].customer,
+                               destination=demand['line'].destination,quantidade=take))
         if supplied:
             raise ReceivingError('As encomendas disponíveis mudaram. Rever a entrada.')
     if choices.keys() - used:

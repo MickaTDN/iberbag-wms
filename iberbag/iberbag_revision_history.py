@@ -10,7 +10,7 @@ def invalid():
     raise ValueError('Histórico de revisão Iberbag divergente do documento, dos movimentos ou da prova física.')
 
 
-def validate_snapshot(data):
+def validate_snapshot(data, *, legacy_rack_releases=False):
     headers=data.get('iberbag_dispatch_revisions',[])
     moves=data.get('iberbag_dispatch_moves',[])
     pending=defaultdict(list)
@@ -70,6 +70,7 @@ def validate_snapshot(data):
     numbers=defaultdict(int)
     active={}
     last_time={}
+    unproved={}
     for header in sorted(headers,key=lambda item:item['id']):
         ident,kind,order,actor=map(header.get,('id','kind','order_id','actor_id'))
         base=legacy.get(order)
@@ -88,8 +89,8 @@ def validate_snapshot(data):
         before=active.get(order,base['kind'])
         stage={'reopen':'reopened','loaded':'loaded','partial':'loaded','cancel':'cancelled'}.get(kind,before)
         if (kind not in OFFICE|{'loaded','collect','report'} or stage!=header['stage']
-                or (before!='loaded' if kind=='reopen' else before not in {'confirmed','reopened'})
-                or (kind in {'reopen','loaded','partial'} and command.get('physical') is not True)):
+                or (before!='loaded' if kind=='reopen' else kind!='vacate' and before not in {'confirmed','reopened'})
+                or (kind in {'reopen','loaded','partial','vacate'} and command.get('physical') is not True)):
             invalid()
         if kind in DOCUMENTS:
             numbers[order]+=1
@@ -101,11 +102,11 @@ def validate_snapshot(data):
         current=groups[order]
         batch=sorted(by_revision.pop(ident,[]),key=lambda item:item['id'])
         allowed={'revise':{'missing','return','add'},'partial':{'missing','return'},'cancel':{'missing','return'},
-                 'collect':{'collect'},'report':{'report'},'verify':{'verify'},'loaded':set(),'reopen':set()}
+                 'collect':{'collect'},'report':{'report'},'verify':{'verify'},'vacate':{'vacate'},'loaded':set(),'reopen':set()}
         changes=command.get('moves')
         if not isinstance(changes,list) or any(not isinstance(change,dict) for change in changes):
             invalid()
-        if (kind in {'collect','report','verify'} and len(batch)!=1 or kind=='revise' and not batch
+        if (kind in {'collect','report','verify','vacate'} and len(batch)!=1 or kind=='revise' and not batch
                 or kind=='partial' and not any(m['kind']=='missing' for m in batch)
                 or len(changes)!=sum(m['kind']!='add' for m in batch)):
             invalid()
@@ -120,15 +121,19 @@ def validate_snapshot(data):
             if action=='add':
                 current[f"m:{move['id']}"]={field:move[field] for field in ('line_id','stock_id','lot','load','location','quantity','collected')}
             else:
-                group=current.get(key)
+                group=unproved.pop((order,key),None) if action=='vacate' else current.get(key)
                 if (not group or units>group['quantity'] or any(move[f]!=group[f] for f in
                     ('line_id','stock_id','lot','load','location','collected'))):
                     invalid()
-                if not any((c.get('group'),c.get('kind'),c.get('quantity'),c.get('pending_lot'),c.get('evidence'))
-                           ==(key,action,units,move['pending_lot'],move['evidence']) for c in changes):
+                if not any((c.get('group'),c.get('kind'),c.get('quantity'),c.get('pending_lot'),c.get('evidence'),c.get('outcome'))
+                           ==(key,action,units,move['pending_lot'],move['evidence'],move['outcome'])
+                           and (action!='vacate' or c.get('location')==move['observed_location']==move['location'])
+                           for c in changes):
+                    invalid()
+                if action=='vacate' and (units!=group['quantity'] or move['collected'] or not move['evidence'].strip()):
                     invalid()
                 if action=='report':
-                    reports[move['id']]=(order,key,units)
+                    reports[move['id']]=(order,key,units,move['collected'])
                 if action=='collect':
                     if group['collected'] or units!=group['quantity']:
                         invalid()
@@ -139,11 +144,18 @@ def validate_snapshot(data):
                     if reference in settled or (reference[0] is None)==(reference[1] is None):
                         invalid()
                     if reference[1] is not None:
-                        if reports.pop(reference[1],None)!=(order,key,units):
+                        if reports.pop(reference[1],None)!=(order,key,units,move['collected']):
                             invalid()
                     elif not incident or incident['context_id']!=1 or (key,units)!=(f"p:{incident['pick_id']}",incident['quantidade']):
                         invalid()
                     settled.add(reference)
+                    if action=='verify' and move['collected'] and (
+                        before!='reopened' or command.get('physical') is not True or move['observed_location']!='Chão'
+                        or reference[1] is None and (base['kind']!='reopened' or incident['created_at']<base['created_at'])
+                    ):
+                        invalid()
+                    if action=='missing' and not legacy_rack_releases and not move['collected'] and move['location'] in racks.values():
+                        unproved[order,key]=move
                 if action in ('return','missing'):
                     group['quantity']-=units
                 if action=='return':
@@ -164,7 +176,7 @@ def validate_snapshot(data):
                 invalid()
             events=rack_events.pop(move['id'],[])
             event_kind={'add':'revision_pick','return':'revision_return'}.get(action)
-            if action in ('collect','missing') and not move['collected']:
+            if (action in ('collect','vacate') or legacy_rack_releases and action=='missing') and not move['collected']:
                 event_kind='revision_release'
             location=move['observed_location'] if action=='return' else move['location']
             if events:
@@ -174,6 +186,19 @@ def validate_snapshot(data):
                 if (event['context_id'],event['kind'],event['actor_id'],event['created_at'],event['stock_id'],racks.get(event['physical_id']))!=(
                     1,event_kind,actor,header['created_at'],move['credit_stock_id'] or move['stock_id'],location):
                     invalid()
+                if action=='vacate':
+                    try:
+                        previous_rack=json.loads(event['before_state'])
+                        released_rack=json.loads(event['after_state'])
+                    except (ValueError,TypeError):
+                        invalid()
+                    source=('dispatch',order) if key.startswith('p:') else ('dispatch_revision',int(key[2:]))
+                    if (previous_rack.get('state'),previous_rack.get('context_id'),previous_rack.get('stock_id'),
+                        previous_rack.get('source_kind'),previous_rack.get('source_id'))!=(
+                            'awaiting_collection',1,move['stock_id'],*source):
+                        invalid()
+                    if (released_rack.get('state'),released_rack.get('context_id'),released_rack.get('stock_id'))!=('free',None,None):
+                        invalid()
             elif event_kind and location in racks.values():
                 invalid()
         try:
@@ -190,5 +215,13 @@ def validate_snapshot(data):
         active[order]=stage
         previous[order]=ident
         last_time[order]=header['created_at']
+    states={row['physical_id']:row for row in data['physical_location_state']}
+    for (order,key),move in unproved.items():
+        physical=next((pid for pid,label in racks.items() if label==move['location']),None)
+        rack=states.get(physical,{})
+        source=('dispatch',order) if key.startswith('p:') else ('dispatch_revision',int(key[2:]))
+        if (rack.get('state'),rack.get('context_id'),rack.get('stock_id'),rack.get('source_kind'),rack.get('source_id'))!=(
+            'awaiting_collection',1,move['stock_id'],*source):
+            invalid()
     if by_revision or pending or rack_events:
         invalid()

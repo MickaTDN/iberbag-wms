@@ -55,8 +55,8 @@ def pending_choices(value):
     choices = []
     for token in value.split(','):
         fields = token.strip().split('.')
-        if len(fields) not in (1,2):
-            raise service.ReceivingError('Indicar encomendas ou encomenda.linha, separadas por vírgulas.',400)
+        if len(fields) not in (1,2,3):
+            raise service.ReceivingError('Indicar encomenda.linha.pendente, com escolhas separadas por vírgulas.',400)
         choices.append(integer(fields[0]) if len(fields)==1 else tuple(map(integer,fields)))
     return choices
 

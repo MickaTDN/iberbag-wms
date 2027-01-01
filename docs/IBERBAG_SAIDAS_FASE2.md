@@ -163,3 +163,25 @@ acrescenta os livros de decisões e movimentos. O backup e o restauro
 cifrado verificam a cadeia de revisões, os documentos, os pendentes e
 os eventos das estantes partilhadas. Reaplicar explicitamente os
 privilégios runtime após migrar, conforme o procedimento de manutenção.
+
+### Provas físicas e prioridade dos pendentes revistos
+
+A revisão `ddn_0037` mantém a estante bloqueada após uma decisão comercial
+sobre a falta. O escritório usa **Confirmar estante vazia** na saída para
+registar a observação específica da posição e do grupo. Material de
+identidade errada ou incerta mantém a posição bloqueada. Na reabertura,
+o escritório pode verificar a presença no Chão de um grupo já recolhido,
+conservando o registo de recolha e a libertação anterior.
+
+A receção aplica a data de carregamento a cada pendente, incluindo vários
+pendentes da mesma linha. Em conflito, a escolha identifica encomenda,
+linha e pendente. Após cada atribuição os saldos e prioridades seguintes
+são recalculados. O restauro confere o lote efetivo do pendente à data
+da reatribuição.
+
+A atualização recusa históricos `ddn_0036` com estantes libertadas por
+decisão comercial de falta sem a prova independente agora exigida. Esses
+históricos precisam de reconciliação física com intervenção autorizada.
+O backup e a recuperação na revisão original continuam disponíveis.
+Após uma atualização válida, reaplicar explicitamente os privilégios
+runtime com a conta de manutenção.

@@ -254,7 +254,7 @@ def test_ddn34_upgrades_existing_release_and_fifo_discount_without_rewriting_his
         approve(runtime,admin,inv,order)
     folder=tmp_path/'antes'
     reconciled(owner,pg_databases,folder)
-    assert apply_upgrade(owner,folder)==dict(status='upgraded',revision='ddn_0036',existing_data_changes='none')
+    assert apply_upgrade(owner,folder)==dict(status='upgraded',revision='ddn_0037',existing_data_changes='none')
     assert apply_upgrade(owner,folder)['status']=='already_current'
     with owner.begin() as conn:
         grant_runtime(conn,role,True)

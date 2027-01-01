@@ -172,8 +172,8 @@ def read_data(connection):
         versions = frozenset(connection.execute(text('SELECT version_num FROM alembic_version')).scalars())
         if REVISION in commercial_revisions:
             commercial_revisions = (commercial_revisions - {REVISION}) | (
-                {'ddn_0035'} if revision_books_missing else {REVISION})
-        if ('ddn_0036' in versions) == bool(revision_books_missing):
+                {'ddn_0035'} if revision_books_missing else {'ddn_0036',REVISION})
+        if bool(versions & {'ddn_0036','ddn_0037'}) == bool(revision_books_missing):
             raise ValueError('Revisão incompatível com o livro de revisão de saídas.')
         if missing & CONTEXT_TABLES:
             allowed = {frozenset({legacy_revision})}
@@ -260,7 +260,7 @@ def read_data(connection):
         result['physical_staging_areas']=[dict(id=1,warehouse_id=1,label='Zona de preparação')]
     from .iberbag_loading import validate_snapshot as validate_iberbag_dispatch
     complete_dispatch = 'alembic_version' in names and len(versions)==1 and bool(
-        versions & {'ddn_0032','ddn_0033','ddn_0034','ddn_0035',REVISION})
+        versions & {'ddn_0032','ddn_0033','ddn_0034','ddn_0035','ddn_0036',REVISION})
     validate_iberbag_dispatch(result, strict=complete_dispatch)
     from .iberbag_allocations import validate_snapshot as validate_allocations
     validate_allocations(result)
@@ -278,7 +278,7 @@ def read_data(connection):
     from .physical_locations import validate_shared_snapshot
     validate_shared_snapshot(result)
     from .iberbag_revision_history import validate_snapshot as validate_revisions
-    validate_revisions(result)
+    validate_revisions(result,legacy_rack_releases='alembic_version' in names and 'ddn_0036' in versions)
     return result
 
 def initial_alcobre_catalogue(data):

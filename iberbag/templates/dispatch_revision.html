@@ -9,7 +9,7 @@
 <h2>Pré-visualização</h2>
 {% for group in plan.chosen %}
 <p>{{ view.lines[group.line_id].artigo }} · {{ group.lot }} · {{ group.load }} · {{ group.location }} · {{ group.quantity }} ·
-{{ {'return':'Retorno físico','missing':'Falta comprovada','report':'Divergência','collect':'Recolha','verify':'Presença confirmada'}.get(group.kind) }}
+{{ {'return':'Retorno físico','missing':'Decisão comercial sobre a falta','report':'Divergência','collect':'Recolha','verify':'Presença confirmada','vacate':'Conferência de estante vazia'}.get(group.kind) }}
 {% if group.outcome %} · {{ {'pending':'Pendente','cancel':'Cancelar','replace':'Substituir'}.get(group.outcome) }}{% endif %}
 {% if group.pending_lot %} · Lote do pendente {{ group.pending_lot }}{% endif %}
 {% if group.kind=='return' %} · Arrumado em {{ group.observed_location }}{% endif %}</p>
@@ -24,20 +24,34 @@
   <button class="btn" type="submit">Confirmar revisão</button>
   <a href="/dispatches/{{ view.order.id }}/revision">Voltar</a>
 </form>
-{% elif view.stage!='cancelled' %}
+{% elif view.stage!='cancelled' or view.vacancies and user.role=='admin' %}
 <form method="post" action="/dispatches/{{ view.order.id }}/revision/review">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}">
   <label>Operação <select name="kind" required><option value="">Selecionar</option>
     {% if view.stage=='loaded' %}
     {% if user.role=='admin' %}<option value="reopen">Reabrir carregamento</option>{% endif %}
-    {% else %}
+    {% elif view.stage!='cancelled' %}
     <option value="report">Comunicar divergência</option><option value="collect">Confirmar recolha</option><option value="loaded">Concluir carregamento</option>
     {% if user.role=='admin' %}<option value="revise">Rever quantidades ou lotes</option><option value="partial">Expedição parcial</option><option value="cancel">Cancelar saída</option><option value="verify">Verificar presença no local</option>{% endif %}
     {% endif %}
+    {% if view.vacancies and user.role=='admin' %}<option value="vacate">Confirmar estante vazia</option>{% endif %}
   </select></label>
   <label>Motivo <input name="reason" maxlength="2000" required></label>
-  <label><input type="checkbox" name="physical" value="1"> {% if view.stage=='loaded' %}Confirmei que o camião ainda não saiu{% else %}Conferi fisicamente as unidades carregadas{% endif %}</label>
-  {% if view.stage!='loaded' %}
+  <label><input type="checkbox" name="physical" value="1"> Confirmo a verificação física da operação selecionada</label>
+  <p>Na reabertura, confirmar que o camião ainda não saiu. Para material já recolhido, confirmar a presença no Chão. Na libertação, confirmar que a estante está totalmente vazia.</p>
+  {% if view.vacancies and user.role=='admin' %}
+  <h2>Estantes bloqueadas após a decisão comercial</h2>
+  {% for group in view.vacancies %}
+  <fieldset>
+    <legend>{{ group.location }} · grupo {{ group.lot }} / {{ group.load }}</legend>
+    <label><input type="checkbox" name="move.{{ group.group_key }}" value="vacate"> Confirmar esta estante vazia</label>
+    <input type="hidden" name="location.{{ group.group_key }}" value="{{ group.location }}">
+    <input type="hidden" name="quantity.{{ group.group_key }}" value="{{ group.quantity }}">
+    <label>Prova observada no local <input name="evidence.{{ group.group_key }}" maxlength="2000"></label>
+  </fieldset>
+  {% endfor %}
+  {% endif %}
+  {% if view.stage not in ('loaded','cancelled') %}
   <h2>Grupos da saída</h2>
   {% for group in view.groups %}
   {% set line=view.lines[group.line_id] %}
@@ -48,7 +62,7 @@
       {% if user.role=='admin' %}{% if incident %}<option value="missing">Decidir falta comprovada</option><option value="verify">Confirmar presença</option>{% else %}<option value="return">Devolver com prova física</option>{% endif %}{% endif %}
     </select></label>
     <label>Quantidade <input name="quantity.{{ group.group_key }}" type="number" min="1" max="{{ group.quantity }}" value="{{ incident[0].quantity if incident else group.quantity }}"></label>
-    <label>Posição comprovada <input name="location.{{ group.group_key }}" value="{{ group.location }}" maxlength="120"></label>
+    <label>Posição comprovada <input name="location.{{ group.group_key }}" value="{{ 'Chão' if group.collected else group.location }}" maxlength="120"></label>
     <label>Prova física específica <input name="evidence.{{ group.group_key }}" maxlength="2000"></label>
     {% if user.role=='admin' and incident %}
     <label>Decisão sobre a falta <select name="outcome.{{ group.group_key }}"><option value="">Selecionar</option><option value="pending">Manter pendente</option><option value="cancel">Cancelar falta</option><option value="replace">Substituir por lote autorizado</option></select></label>

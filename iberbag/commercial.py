@@ -30,6 +30,11 @@ def save_preparation(db, actor, key, reference, customer, channel, rows, order_i
     if channel=='mercadona': customer='Mercadona'
     if not 1<=len(rows)<=20: raise ReceivingError('Indicar 1–20 linhas.',400)
     from .stacked import validate, enabled
+    from datetime import date
+    from .iberbag_loading import available as loading_available
+
+    if loading_available(db) and type(loading_date) is not date:
+        raise ReceivingError('Indicar uma data de carregamento válida.', 400)
     typed = enabled(db) and any(len(r) >= 4 for r in rows)
     values = []
     for row in rows:
@@ -97,6 +102,9 @@ def line_prepared(db,line_id):
 
 
 def satisfied(db,pending_id):
+    from .iberbag_allocations import available
+    if available(db):
+        return db.scalar(select(func.ddn_iberbag_pending_balance(1,pending_id)))
     return db.scalar(select(func.coalesce(func.sum(PendingAllocation.quantidade),0)).where(PendingAllocation.pending_id==pending_id))
 
 
@@ -112,6 +120,22 @@ def pending_rows(db, *, include_date=False):
         DispatchLine,DispatchLine.id==CustomerPending.line_id).join(DispatchOrder,DispatchOrder.id==DispatchLine.order_id).join(
         CommercialPreparation,CommercialPreparation.order_id==DispatchOrder.id).options(
         load_only(*columns, raiseload=True)).order_by(CustomerPending.created_at,CustomerPending.id)).all()
+
+
+def revised_pending_lots(db, pending_ids):
+    from sqlalchemy import inspect
+    from .database import IberbagDispatchMove
+
+    if not pending_ids:
+        return {}
+    if 'revised_pending_schema' not in db.info:
+        db.info['revised_pending_schema']=inspect(db.connection()).has_table(IberbagDispatchMove.__tablename__)
+    if not db.info['revised_pending_schema']:
+        return {}
+    return dict(db.execute(select(CustomerPending.id,IberbagDispatchMove.pending_lot).join(
+        IberbagDispatchMove,(IberbagDispatchMove.id==CustomerPending.revision_move_id)
+        & (IberbagDispatchMove.context_id==CustomerPending.context_id)).where(
+        CustomerPending.id.in_(pending_ids),IberbagDispatchMove.pending_lot.is_not(None))).all())
 
 
 def incoming_plan(db, receipt_id, choices=None, *, preview=True):
@@ -192,11 +216,20 @@ def office_incoming_plan(db, groups, choices=None, *, preview=True):
             for column in inspect(db.connection()).get_columns('commercial_preparations')
         )
     dated = db.info['pending_loading_date']
-    for pending, line, order, info in pending_rows(db, include_date=dated):
+    from .iberbag_loading import pending_decisions
+
+    rows = pending_rows(db, include_date=dated)
+    decisions = pending_decisions(db, [pending.id for pending, *_ in rows])
+    revised_lots = revised_pending_lots(db, [pending.id for pending, *_ in rows])
+    for pending, line, order, info in rows:
+        decision = decisions.get(pending.id)
+        if decision and decision.kind=='cancel':
+            continue
         balance = pending.quantidade - satisfied(db, pending.id)
         if balance > 0:
+            loading_date = decision.loading_date if decision else (info.loading_date if dated else None)
             demands.append(dict(pending=pending, line=line, order=order, info=info, balance=balance,
-                                date=info.loading_date if dated else None))
+                                date=loading_date, lot=revised_lots.get(pending.id,line.lote)))
     result = []
     used = set()
     for received, left, stacked in groups:
@@ -204,50 +237,42 @@ def office_incoming_plan(db, groups, choices=None, *, preview=True):
         supplied = [supplied] if type(supplied) is int else list(supplied)
         while left:
             matching = [d for d in demands if d['balance'] > 0 and d['line'].stacked == stacked
-                        and (d['line'].lote == received.lote
-                             or (not d['line'].lote and d['line'].artigo == received.artigo))]
+                        and (d['lot'] == received.lote or (not d['lot'] and d['line'].artigo == received.artigo))]
             if any(d['line'].artigo != received.artigo for d in matching):
                 raise ReceivingError('Pendente com artigo/lote contraditório. Reconciliar a identidade.')
             if not matching:
                 result.append(dict(line=received, pending=None, order=None, customer='', destination='', quantidade=left))
                 break
-            orders = {d['order'].id for d in matching}
-            broad_conflict = len({bool(d['line'].lote) for d in matching}) > 1 or any(not d['date'] for d in matching)
+            broad_conflict = len({bool(d['lot']) for d in matching}) > 1 or any(not d['date'] for d in matching)
             if broad_conflict:
-                eligible = orders
+                eligible = matching
             else:
                 first_date = min(d['date'] for d in matching)
-                eligible = {d['order'].id for d in matching if d['date'] == first_date}
-            manual = len(eligible) > 1 or (broad_conflict and len({bool(d['line'].lote) for d in matching}) > 1)
-            if manual:
+                eligible = [d for d in matching if d['date']==first_date]
+            if len(eligible)>1:
                 if preview and not supplied:
+                    eligible_ids={d['pending'].id for d in eligible}
                     options = [dict(id=d['order'].id, reference=d['order'].reference, customer=d['info'].customer,
-                                    date=d['date'], lot=d['line'].lote, destination=d['line'].destination,
-                                    line_id=d['line'].id,balance=d['balance'],
-                                    eligible=d['order'].id in eligible) for d in matching]
+                                    date=d['date'], lot=d['lot'], destination=d['line'].destination,
+                                    line_id=d['line'].id,pending_id=d['pending'].id,balance=d['balance'],
+                                    eligible=d['pending'].id in eligible_ids) for d in matching]
                     result.append(dict(line=received, choices=options, quantidade=left))
                     return result
                 selection = supplied.pop(0) if supplied else None
-                selected, selected_line = selection if isinstance(selection, tuple) else (selection,None)
-                if selected not in eligible or (selected_line is not None and not any(
-                    d['order'].id==selected and d['line'].id==selected_line for d in matching
-                )):
-                    raise ReceivingError('Rever e selecionar administrativamente uma encomenda pendente elegível.')
+                fields=selection if isinstance(selection,tuple) else (selection,)
+                candidates=[d for d in eligible if (d['order'].id,d['line'].id,d['pending'].id)[:len(fields)]==fields]
+                if len(candidates)!=1:
+                    raise ReceivingError('Rever e selecionar administrativamente um pendente elegível.')
                 used.add(received.id)
-                if selected_line is None and len({bool(d['line'].lote) for d in matching if d['order'].id == selected}) > 1:
-                    raise ReceivingError('Há linhas por artigo e por lote na mesma encomenda. Selecionar a linha explicitamente.')
+                demand=candidates[0]
             else:
-                selected = next(iter(eligible))
-                selected_line = None
-            for d in matching:
-                if d['order'].id != selected or (selected_line is not None and d['line'].id != selected_line) or not left:
-                    continue
-                take = min(left, d['balance'])
-                left -= take
-                d['balance'] -= take
-                result.append(dict(line=received, dispatch_line=d['line'], pending=d['pending'],
-                                   order=d['order'], customer=d['info'].customer,
-                                   destination=d['line'].destination, quantidade=take))
+                demand=eligible[0]
+            take = min(left,demand['balance'])
+            left -= take
+            demand['balance'] -= take
+            result.append(dict(line=received,dispatch_line=demand['line'],pending=demand['pending'],
+                               order=demand['order'],customer=demand['info'].customer,
+                               destination=demand['line'].destination,quantidade=take))
         if supplied:
             raise ReceivingError('As encomendas disponíveis mudaram. Rever a entrada.')
     if choices.keys() - used:
@@ -343,9 +368,14 @@ def archive_legacy_receipt(db,actor,receipt_id):
 
 
 def outstanding_group(db,artigo,lote,carga):
-    return db.scalar(select(PendingAllocation.id).join(ReceiptLine,ReceiptLine.id==PendingAllocation.receipt_line_id).join(
+    from .iberbag_allocations import available
+    query = select(PendingAllocation.id).join(ReceiptLine,ReceiptLine.id==PendingAllocation.receipt_line_id).join(
         Receipt,Receipt.id==ReceiptLine.receipt_id).outerjoin(AllocationCollection,AllocationCollection.allocation_id==PendingAllocation.id).where(
-        ReceiptLine.artigo==artigo,ReceiptLine.lote==lote,Receipt.code==carga,AllocationCollection.allocation_id.is_(None)).limit(1))
+        ReceiptLine.artigo==artigo,ReceiptLine.lote==lote,Receipt.code==carga,AllocationCollection.allocation_id.is_(None))
+    if available(db):
+        marked = func.ddn_iberbag_allocation_positions(PendingAllocation.id).table_valued('pending_id','local','units')
+        query = query.where(select(marked.c.units).correlate(PendingAllocation).exists())
+    return db.scalar(query.limit(1))
 
 
 def invalidate_group_counts(db,allocation):
@@ -356,11 +386,16 @@ def invalidate_group_counts(db,allocation):
 
 
 @operation
-def record_collection(db,actor,allocation_id,reason):
+def record_collection(db,actor,allocation_id,reason,*,key=None,data=None,digest=None):
     if actor.role!='admin':raise ReceivingError('Só Administrador pode registar a resolução física.',403)
     reason=required_note(reason,'Comprovação da recolha integral')
     item=db.get(PendingAllocation,allocation_id)
     if not item:raise ReceivingError('Atribuição inexistente.',404)
+    from . import iberbag_allocations
+    if iberbag_allocations.available(db):
+        submission = {**(data or {}), 'kind':'collect', 'reason':reason}
+        iberbag_allocations.confirm.__wrapped__(db,actor,allocation_id,key,submission,digest)
+        return allocation_id
     if db.get(AllocationCollection,allocation_id):return allocation_id
     from .receipt_corrections import require_line_clear
     require_line_clear(db, item.receipt_line_id)

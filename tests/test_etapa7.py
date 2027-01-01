@@ -1,5 +1,7 @@
 from legacy_catalogue import seed_legacy_catalogue
 from conftest import BACKUP_PASSWORD
+from conftest import confirm_reviewed_preparation
+
 from conftest import confirm_reviewed_receipt
 from conftest import login_data
 """Etapa 7: exclusively synthetic PostgreSQL warehouse/accounting scenarios."""
@@ -18,9 +20,10 @@ from sqlalchemy.exc import IntegrityError
 from fastapi.testclient import TestClient
 from alembic import command
 from iberbag import commercial as biz,dispatching as dispatch,receiving as receipt,inventorying as inv,backup,transfer
+from iberbag import iberbag_allocations
 from iberbag.database import (Stock,Carga,DispatchOrder,DispatchLine,DispatchPick,DispatchDocument,Receipt,ReceiptLine,ReceiptDocument,
     CustomerPending,PendingAllocation,AllocationCollection,CommercialPreparation,MercadonaDestination,IncompleteComposition,
-    Audit,LocationClock,User)
+    Audit,IberbagAllocationEvent,LocationClock,User)
 from iberbag.migrations import config,REVISION
 from test_receiving import warehouse
 from test_security_regressions import restricted_web
@@ -31,13 +34,13 @@ from test_etapa6 import inventory,count,submit,approve
 
 def preparation(engine,actor,qty=10,customer='CLIENTE FICTÍCIO',rows=None,review=True,channel='normal',loading_date=None):
     with Session(engine) as db:
-        ident=biz.save_preparation(db,actor,secrets.token_hex(16),'ENCOMENDA FICTÍCIA',customer,channel,rows or [('L',str(qty),'')],loading_date=loading_date)
+        ident=biz.save_preparation(db,actor,secrets.token_hex(16),'ENCOMENDA FICTÍCIA',customer,channel,rows or [('L',str(qty),'')],loading_date=loading_date or date(2027,3,4))
         if review:dispatch.review_preparation(db,actor,ident,1)
         return ident
 
 
 def confirm(engine,actor,ident):
-    with Session(engine) as db:return dispatch.confirm_preparation(db,actor,ident)
+    with Session(engine) as db:return confirm_reviewed_preparation(db,actor,ident)
 
 
 def incoming(engine,actor,qty,code=None,do_confirm=True):
@@ -54,6 +57,16 @@ def shortage(engine,actor,qty=4,customer='CLIENTE FICTÍCIO',loading_date=None):
 
 
 def pdf_text(data):return '\n'.join(p.extract_text() for p in PdfReader(BytesIO(data)).pages)
+
+
+def reviewed_collection(db,actor,allocation,*,retry=False):
+    data=dict(kind='collect',source='Chão',source_pending=allocation.pending_id,
+              quantity=allocation.quantidade,reason='Recolha integral fictícia comprovada')
+    _,_,digest=iberbag_allocations.review(db,db.get(User,actor),allocation.id,data)
+    key=secrets.token_hex(16)
+    assert biz.record_collection(db,actor,allocation.id,data['reason'],key=key,data=data,digest=digest)==allocation.id
+    if retry:
+        assert biz.record_collection(db,actor,allocation.id,data['reason'],key=key,data=data,digest=digest)==allocation.id
 
 
 def test_sufficient_and_partial_immediate_debit_idempotent_and_pdf(warehouse):
@@ -123,10 +136,9 @@ def test_pending_loading_date_priority_partial_full_and_normal_excess(restricted
         with pytest.raises(receipt.ReceivingError):receipt.review_putaway(db,actor,secrets.token_hex(16),line2,'A101','1')
         assert db.get(ReceiptDocument,second).pdf==original
         for allocation,*_ in biz.allocations(db):
-            biz.record_collection(db,actor,allocation.id,'Recolha integral fictícia comprovada')
-            biz.record_collection(db,actor,allocation.id,'Repetição sem segundo desconto')
+            reviewed_collection(db,actor,allocation,retry=True)
         assert db.scalar(select(func.sum(Stock.quantidade)))==3
-        assert db.scalar(select(func.count()).select_from(AllocationCollection))==3
+        assert db.scalar(select(func.count()).select_from(IberbagAllocationEvent).where(IberbagAllocationEvent.kind=='collect'))==3
 
 
 def test_preview_is_read_only_and_confirm_allocates_current_balance(warehouse):
@@ -249,7 +261,7 @@ def test_competing_preparations_and_receipt_are_serializable(warehouse):
         barrier.wait(timeout=5)
         try:
             with Session(engine) as db:
-                return dispatch.confirm_preparation(db,actor,ident) if action=='out' else confirm_concurrent_receipt(db,actor,ident)
+                return confirm_reviewed_preparation(db,actor,ident) if action=='out' else confirm_concurrent_receipt(db,actor,ident)
         except receipt.ReceivingError:return None
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures=[pool.submit(run,action,ident) for action,ident in [('out',first),('out',second),('in',receipt_id)]]
@@ -268,7 +280,7 @@ def test_inventory_does_not_recreate_uncollected_customer_goods(warehouse):
     ident,scopes=inventory(engine,actor);count(engine,actor,scopes['Chão'],[('A','L','CLIENT-HELD','2')]);submit(engine,actor,ident)
     with pytest.raises(receipt.ReceivingError,match='aguardar recolha'):approve(engine,actor,ident)
     with Session(engine) as db:
-        allocation=db.scalar(select(PendingAllocation));biz.record_collection(db,actor,allocation.id,'Recolha integral fictícia comprovada')
+        allocation=db.scalar(select(PendingAllocation));reviewed_collection(db,actor,allocation)
     with pytest.raises(receipt.ReceivingError,match='mudou|movimento|confer'):approve(engine,actor,ident)
     with Session(engine) as db:assert db.scalar(select(func.sum(Stock.quantidade)))==0
 
@@ -427,7 +439,7 @@ def test_cancel_draft_creates_neither_pending_nor_debit_and_has_audit(warehouse)
     ident=preparation(engine,actor,3)
     with Session(engine) as db:
         dispatch.cancel_order(db,actor,ident,'Encomenda fictícia retirada')
-        with pytest.raises(receipt.ReceivingError):dispatch.confirm_preparation(db,actor,ident)
+        with pytest.raises(receipt.ReceivingError):confirm_reviewed_preparation(db,actor,ident)
         assert db.get(Stock,stock).quantidade==1 and db.scalar(select(func.count()).select_from(CustomerPending))==0
         assert db.scalar(select(Audit.id).where(Audit.action=='CANCELAR_PEDIDO')) is not None
 
@@ -556,7 +568,7 @@ def test_clevo_migrates_pr43_commercial_draft_without_data_loss(pg_databases, tm
     backup.backup(engine, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)
     restored = pg_databases(restricted=True)
     assert backup.restore(restored, folder, runner=docker_client, passphrase=BACKUP_PASSWORD)['status'] == 'reconciled'
-    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0030'
+    assert apply_upgrade(engine, folder)['revision'] == 'ddn_0037'
     with Session(engine) as db:
         assert db.get(DispatchOrder, ident).reference == 'RASCUNHO CLEVO'
         commercial = db.get(CommercialPreparation, ident)
@@ -658,7 +670,7 @@ def test_article_only_pending_matches_receipt_without_existing_stock(restricted_
                     client.cookies.set('wms_session', token)
                     response = client.post('/dispatches/save', data={
                         'csrf': csrf, 'context_id': '1', 'request_key': secrets.token_hex(16),
-                        'reference': f'ARTICLE-{i}', 'customer': 'FICTÍCIO', 'channel': 'normal',
+                        'reference': f'ARTICLE-{i}', 'customer': 'FICTÍCIO', 'channel': 'normal', 'loading_date': '2027-04-04',
                         'artigo_sem_lote_0': article, 'quantidade_0': '2', 'action': 'review',
                     })
                     assert response.status_code == 303
@@ -666,9 +678,9 @@ def test_article_only_pending_matches_receipt_without_existing_stock(restricted_
             else:
                 ident = biz.save_preparation(
                     db, admin, secrets.token_hex(16), f'ARTICLE-{i}', 'FICTÍCIO', 'normal',
-                    [('', '2', '', '0', article)], review=True,
+                    [('', '2', '', '0', article)], loading_date=date(2027,4,4), review=True,
                 )
-            dispatch.confirm_preparation(db, admin, ident)
+            confirm_reviewed_preparation(db, admin, ident)
             orders.append(ident)
         assert db.scalar(select(Stock.quantidade).where(Stock.lote == 'KNOWN')) == original_stock
         assert db.scalar(select(func.count()).select_from(DispatchPick)) == 0

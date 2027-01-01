@@ -32,5 +32,19 @@
   "migrations/versions/ddn_0029_receipt_reconciliation.py": "c94fa4308f83349f3aa64ac5106c7df934428c753cbce41f8ebe0cb4b91a10d4",
   "migrations/versions/ddn_0029_receipt_reconciliation.sql": "10636325e95d695bfea8d1739d3afe757a8c32a138412a15428293b8324580e2",
   "migrations/versions/ddn_0030_receipt_residuals.py": "804c0a76c9ed50ed328e66c1b602f718dd2edca98909372ee2d818b89028b547",
-  "migrations/versions/ddn_0030_receipt_residuals.sql": "bb54bed9c2b297a26810cb752d1db2a835e34e1fd196fc983cbe6a5c920bbb12"
+  "migrations/versions/ddn_0030_receipt_residuals.sql": "bb54bed9c2b297a26810cb752d1db2a835e34e1fd196fc983cbe6a5c920bbb12",
+  "migrations/versions/ddn_0031_iberbag_dispatch.py": "c52e957db676dcba750a5b1abfe0d0cc6191dae9adb65723ea61c4dd7bbfdeca",
+  "migrations/versions/ddn_0031_iberbag_dispatch.sql": "41353cb1d129b6e592a1f91fe2a212c99691d746ff9833ee45e376f8e0b25d8e",
+  "migrations/versions/ddn_0032_iberbag_dispatch_stabilization.py": "887added50106747e32e504791fa50a7faa73c690fb76d5d2dcf83bb58234eab",
+  "migrations/versions/ddn_0032_iberbag_dispatch_stabilization.sql": "54feb56f8a84d690ae501de733a5e960d08a4c9f215880795730653b4ee65f5a",
+  "migrations/versions/ddn_0033_iberbag_commercial_history.py": "94bc0cae8681114ffa636f3b918c074a26f3adb32f0cc10142c56a370c924faa",
+  "migrations/versions/ddn_0033_iberbag_commercial_history.sql": "27ca0f626834ae87e378c1bfc05aa57440319d5008796c8273632e55086b3576",
+  "migrations/versions/ddn_0034_iberbag_allocations.py": "b7bbfa27cfec2bbf8b00f5dc8913be2d9567e125f4a76e8ee199b08a17ff41e8",
+  "migrations/versions/ddn_0034_iberbag_allocations.sql": "cf82a083970d546eb1179dc35ce3224e42a98e0c516fd5c342336c4faf250dbc",
+  "migrations/versions/ddn_0035_iberbag_release_compensation.py": "67b64f0cba04cc3f8069902d0d1d71e13387f85e91cfb9a36a0b433e164cf978",
+  "migrations/versions/ddn_0035_iberbag_release_compensation.sql": "8f940c8856443456e904556e140aa647ed9eedeca7eaad6c4fe87bdf8fce001a",
+  "migrations/versions/ddn_0036_iberbag_dispatch_revisions.py": "9fe551f8600cee903b34f702d1a38c67268cb35cd2e37284afab5ef3e54fd5ea",
+  "migrations/versions/ddn_0036_iberbag_dispatch_revisions.sql": "1cdba038432cc479be2b872b836525312e56437cb64b75b7318168e8e618e4df",
+  "migrations/versions/ddn_0037_iberbag_physical_proofs.py": "ee7125e1310db547b3f7bb4cae666b7ab130bd28adcc2e313291938b82717ce1",
+  "migrations/versions/ddn_0037_iberbag_physical_proofs.sql": "383418c937b14590641db1e47f90abff6ba335e406dd99ba3ba78e5f3c78ede9"
 }

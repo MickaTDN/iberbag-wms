@@ -29,6 +29,12 @@ def admin(actor):
     if actor.role!='admin': raise InventoryError('Apenas Administrador pode aprovar ou resolver.',403)
 
 
+def unresolved_discount_incident():
+    from .database import IberbagDiscountProof
+    return or_(StockIncident.status=='open', (StockIncident.status=='resolved') & ~select(
+        IberbagDiscountProof.id).where(IberbagDiscountProof.incident_id==StockIncident.id).exists())
+
+
 def snapshot(db,local):
     rows=db.scalars(select(Stock).where(Stock.local==local,Stock.quantidade>0).order_by(Stock.id)).all()
     return [dict(artigo=s.artigo,lote=s.lote,carga=s.carga,quantidade=s.quantidade,stacked=s.stacked) for s in rows]
@@ -161,7 +167,24 @@ def protect_reservations(db,artigo,lote):
     if busy: raise InventoryError(f'Ajuste bloqueado pela reserva do pedido #{busy}. Cancelar/resolver administrativamente primeiro.')
 
 
-def open_preparations(db,row,except_order=None):
+def released_compensation(db,row,order):
+    if order is None or context_id(db)!=1:
+        return False
+    if 'iberbag_released_compensation' not in db.info:
+        db.info['iberbag_released_compensation']=bool(db.scalar(text(
+            "SELECT to_regprocedure('ddn_iberbag_released_compensation(integer,text,text,text,text,boolean,integer,integer)')"
+        )))
+    return db.info['iberbag_released_compensation'] and db.scalar(select(func.ddn_iberbag_released_compensation(
+        order,row['scope'].local,row['artigo'],row['lote'],row['carga'],row['stacked'],row['delta'],None
+    )))
+
+
+def open_preparations(db,row,except_order=None,*,released=False):
+    from .iberbag_loading import stabilized
+    if stabilized(db) and db.scalar(select(func.ddn_iberbag_committed(
+        row['artigo'],row['lote'],row['carga'],row['stacked'],except_order
+    ))) and not released:
+        return True
     query=select(DispatchOrder.id).join(DispatchDocument,DispatchDocument.order_id==DispatchOrder.id).join(DispatchLine).join(DispatchPick).outerjoin(
         PreparationCompletion,PreparationCompletion.order_id==DispatchOrder.id).outerjoin(
         PreparationCompensation,PreparationCompensation.order_id==DispatchOrder.id).where(
@@ -201,6 +224,9 @@ def approve_inventory(db,actor,inventory_id,reason,compensate_order=None):
     if any((a,l,c,not kind) in negative for a,l,c,kind in positive):
         raise InventoryError('Conversão entre normais e sobrepostas bloqueada. Rever a identificação física, sem compensar tipos.')
     if compensate_order is not None:
+        from .iberbag_dispatch_revisions import latest
+        if latest(db,compensate_order):
+            raise InventoryError('Usar a revisão comercial da saída para comprovar o retorno.')
         from .dispatching import picks,lines
         order=db.get(DispatchOrder,compensate_order); doc=db.get(DispatchDocument,compensate_order)
         if not order or order.status!='confirmed' or not order.office or not doc: raise InventoryError('Sem documento/versões originais para reversão segura. Exige reconciliação.')
@@ -208,6 +234,10 @@ def approve_inventory(db,actor,inventory_id,reason,compensate_order=None):
         if db.scalar(select(CustomerPending.id).join(DispatchLine).where(DispatchLine.order_id==order.id).limit(1)):
             raise InventoryError('Preparação com pendentes comerciais: compensação automática bloqueada; reconciliar encomenda e direitos dos clientes administrativamente.')
         if db.get(PreparationCompensation,order.id): raise InventoryError('Preparação já compensada.')
+        from .iberbag_loading import state, collections
+        current = state(db,order.id)
+        if current and (current.kind!='confirmed' or collections(db,picks(db,order.id))):
+            raise InventoryError('Foi registada recolha ou carregamento. Reconciliar a situação física antes de compensar.')
         versions=json.loads(doc.stock_versions)
         pick_locations=set(p.local for p in picks(db,order.id))
         if not versions or set(versions)!=pick_locations: raise InventoryError('Sem versões comprovadas na confirmação original; exigir reconciliação administrativa.')
@@ -228,15 +258,16 @@ def approve_inventory(db,actor,inventory_id,reason,compensate_order=None):
         validate(db, row['stacked'], row['scope'].local)
         protect_reservations(db,row['artigo'],row['lote'])
         if row['delta']>0:
+            released = released_compensation(db,row,compensate_order)
             has_pairs=db.scalar(select(Stock.id).where(Stock.artigo==row['artigo'],Stock.lote==row['lote'],Stock.carga==row['carga'],Stock.stacked.is_(True)).limit(1))
             if row['stacked'] or has_pairs:
                 evidence=db.scalar(select(Putaway.id).join(ReceiptLine).join(Receipt).where(
                     Putaway.status=='confirmed',Putaway.stacked==row['stacked'],ReceiptLine.artigo==row['artigo'],
                     ReceiptLine.lote==row['lote'],Receipt.code==row['carga']).limit(1))
-                if not evidence:
+                if not evidence and not released:
                     raise InventoryError('Não converter o tipo por ajuste. Tipo original não comprovado na arrumação.')
             from .commercial import outstanding_group
-            if outstanding_group(db,row['artigo'],row['lote'],row['carga']):
+            if not released and outstanding_group(db,row['artigo'],row['lote'],row['carga']):
                 raise InventoryError('Há paletes carregadas contabilisticamente para clientes a aguardar recolha. Não repor como stock livre.')
             lote, artigo = row['lote'], row['artigo']
             proposed = proposed_articles.setdefault(lote, artigo)
@@ -265,7 +296,8 @@ def approve_inventory(db,actor,inventory_id,reason,compensate_order=None):
             if not is_floor(location.codigo):
                 try: validate_location(db,location.codigo)
                 except WarehouseError as error: raise InventoryError(str(error)) from error
-            if open_preparations(db,row,compensate_order): raise InventoryError('Há preparação impressa ainda não concluída fisicamente. Não duplicar paletes já descontadas.')
+            if open_preparations(db,row,compensate_order,released=released):
+                raise InventoryError('Há uma preparação impressa por reconciliar ou o grupo continua comprometido comercialmente.')
         if not 0<=row['after']<=MAX_INT: raise InventoryError('Quantidade fora do limite técnico.')
     from .physical_locations import inventory_hold,inventory_commit
     held=inventory_hold(db,actor,inv,all_scopes,changes)
@@ -303,8 +335,25 @@ def report_shortage(db,actor,key,pick_id,qty,reason,observation=''):
     pick=db.get(DispatchPick,pick_id)
     if not pick: raise InventoryError('Grupo inexistente.',404)
     line=db.get(DispatchLine,pick.line_id); order=db.get(DispatchOrder,line.order_id)
+    from .iberbag_dispatch_revisions import latest
+    if latest(db,order.id):
+        raise InventoryError('A divergência exige a revisão atual da saída.')
     if order.status!='confirmed': raise InventoryError('Ocorrência pós-impressão exige preparação confirmada.')
-    total=db.scalar(select(func.coalesce(func.sum(StockIncident.quantidade),0)).where(StockIncident.pick_id==pick.id))
+    from .iberbag_loading import collections, state
+    current = state(db,order.id)
+    from .iberbag_allocations import available as allocation_proofs
+    legacy_office = not current and order.office and allocation_proofs(db)
+    if current and (db.get(PreparationCompensation,order.id) or current.kind not in ('confirmed','reopened')
+                    or (current.kind=='confirmed' and collections(db,[pick]))):
+        raise InventoryError('A preparação não aceita novas divergências sem reabertura ou reconciliação.')
+    if legacy_office and (db.get(PreparationCompletion,order.id) or db.get(PreparationCompensation,order.id)):
+        raise InventoryError('A saída legada concluída ou compensada exige reconciliação comercial.')
+    active=select(func.coalesce(func.sum(StockIncident.quantidade),0)).where(StockIncident.pick_id==pick.id)
+    if current:
+        active=active.where(StockIncident.status=='open')
+    elif legacy_office:
+        active=active.where(unresolved_discount_incident())
+    total=db.scalar(active)
     if total+qty>pick.quantidade: raise InventoryError('Faltas comunicadas excedem a quantidade dessa linha impressa.')
     incident=StockIncident(request_key=key,pick_id=pick.id,quantidade=qty,reason=reason,observation=observation,actor=actor.username)
     db.add(incident); db.flush()
@@ -318,13 +367,19 @@ def close_preparation(db,actor,order_id,reason):
     admin(actor); reason=required_note(reason,'Comprovação física')
     order=db.get(DispatchOrder,order_id)
     if not order or order.status!='confirmed': raise InventoryError('Preparação não confirmada.')
+    from .iberbag_loading import state
+    if state(db,order_id):
+        raise InventoryError('Registar cada recolha e concluir o carregamento no detalhe da saída.')
     if db.get(PreparationCompletion,order_id): return order_id
     from .dispatching import picks
     from .receipt_corrections import require_stock_clear
     plan = picks(db, order_id)
     for pick in plan:
         require_stock_clear(db, pick.stock_id)
-    open_case=db.scalar(select(StockIncident.id).join(DispatchPick,DispatchPick.id==StockIncident.pick_id).join(DispatchLine).where(DispatchLine.order_id==order_id,StockIncident.status=='open'))
+    from .iberbag_allocations import available as allocation_proofs
+    unresolved = unresolved_discount_incident() if order.office and allocation_proofs(db) else StockIncident.status=='open'
+    open_case=db.scalar(select(StockIncident.id).join(DispatchPick,DispatchPick.id==StockIncident.pick_id).join(
+        DispatchLine).where(DispatchLine.order_id==order_id,unresolved).limit(1))
     if open_case: raise InventoryError('Há divergências por resolver; não marcar execução física concluída.')
     for local in set(db.scalars(select(DispatchPick.local).join(DispatchLine).where(DispatchLine.order_id==order_id))):
         touch_location(db,local)
@@ -341,6 +396,17 @@ def resolve_incident(db,actor,incident_id,reason,inventory_id=None):
     admin(actor); reason=required_note(reason,'Resolução fundamentada')
     incident=db.get(StockIncident,incident_id)
     if not incident: raise InventoryError('Ocorrência inexistente.',404)
+    if incident.pick_id:
+        from .iberbag_loading import state
+        pick = db.get(DispatchPick,incident.pick_id)
+        order = db.get(DispatchOrder,db.get(DispatchLine,pick.line_id).order_id)
+        from .iberbag_allocations import available as allocation_proofs
+        current = state(db,order.id)
+        if allocation_proofs(db) and order.office and order.status=='confirmed' and not current:
+            if db.scalar(select(StockIncident.id).where(StockIncident.id==incident.id,unresolved_discount_incident())):
+                raise InventoryError('Esta divergência requer prova específica da palete comercial.')
+        elif incident.status!='resolved' and current:
+            raise InventoryError('Esta divergência requer prova específica da palete comercial.')
     if incident.status=='resolved': return incident.id
     if inventory_id:
         inv=db.get(PhysicalInventory,inventory_id)

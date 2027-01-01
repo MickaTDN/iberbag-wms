@@ -163,8 +163,16 @@ def test_runtime_role_cannot_ddl_or_erase_audit_and_can_move(warehouse):
             for statement in ('DELETE FROM audit','TRUNCATE audit','CREATE TABLE unexpected(id int)','ALTER TABLE audit DISABLE TRIGGER ALL'):
                 with pytest.raises(DBAPIError),runtime.begin() as c:c.execute(text(statement))
             with Session(runtime) as db:
-                ident=receiving.save_receipt(db,accounts['operador'][0],secrets.token_hex(16),'SECURITY-FICTICIA','2026-01-01',[('ART','LOT','1')])
-                confirm_reviewed_receipt(db,accounts['operador'][0],ident,1)
+                ident=receiving.save_receipt(db,accounts['admin'][0],secrets.token_hex(16),'SECURITY-FICTICIA','2026-01-01',[('ART','LOT','1')])
+                with pytest.raises(receiving.ReceivingError) as forbidden:
+                    confirm_reviewed_receipt(db,accounts['operador'][0],ident,1)
+                assert forbidden.value.status == 403
+                confirm_reviewed_receipt(db,accounts['admin'][0],ident,1)
+                from iberbag.database import ReceiptLine
+                line_id = db.scalar(select(ReceiptLine.id).where(ReceiptLine.receipt_id==ident))
+                operator = accounts['operador'][0]
+                task = receiving.review_putaway(db,operator,secrets.token_hex(16),line_id,'Chão',1)
+                assert receiving.confirm_putaway(db,operator,task) == task
         finally:runtime.dispose()
     finally:
         with admin.begin() as c:

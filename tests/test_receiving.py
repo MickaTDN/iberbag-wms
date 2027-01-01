@@ -20,11 +20,11 @@ from test_transfer import pg_databases, docker_client
 
 
 @pytest.fixture
-def warehouse(pg_databases):
+def warehouse(pg_databases, request):
     engine = pg_databases(restricted=True)
     with engine.begin() as conn:
         cfg = config(); cfg.attributes['connection'] = conn
-        command.upgrade(cfg, 'head')
+        command.upgrade(cfg, getattr(request, 'param', 'head'))
     accounts = {}
     with Session(engine) as db:
         seed_warehouse_layout(db)
@@ -34,6 +34,10 @@ def warehouse(pg_databases):
             set_password(user, password); db.add(user); db.flush()
             accounts[role] = (user.id, password)
         db.commit()
+    from iberbag.dispatch_numbering import initialize
+    from iberbag.database import now_utc
+    with Session(engine) as db:
+        initialize(db, accounts['admin'][0], now_utc().year, 1, 'Sequência sintética dos testes')
     return engine, accounts
 
 

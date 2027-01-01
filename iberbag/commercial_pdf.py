@@ -12,7 +12,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, LongTable, TableStyle, KeepTogether
 
 
-def document(title,subtitle,sections,closing=(), *, groups=(), shortages=()):
+def document(title,subtitle,sections,closing=(), *, groups=(), shortages=(), column_widths=None):
     if 'WMSVera' not in pdfmetrics.getRegisteredFontNames():
         pdfmetrics.registerFont(TTFont('WMSVera',str(Path(reportlab.__file__).parent/'fonts'/'Vera.ttf')))
     style=ParagraphStyle('commercial',fontName='WMSVera',fontSize=8,leading=11,wordWrap='CJK')
@@ -25,6 +25,8 @@ def document(title,subtitle,sections,closing=(), *, groups=(), shortages=()):
         data=[[p(v) for v in headers]]+[[p(v) for v in row] for row in rows]
         if not rows:data.append([p('Sem paletes disponíveis / apenas pendentes')]+[p('') for _ in headers[1:]])
         widths=[29*mm,29*mm,25*mm,26*mm,45*mm,14*mm] if len(headers)==6 else [168*mm/len(headers)]*len(headers)
+        if column_widths is not None:
+            widths=[width*mm for width in column_widths]
         table=LongTable(data,colWidths=widths,repeatRows=1)
         rules = [('BACKGROUND',(0,0),(-1,0),colors.HexColor('#cccccc' if highlight else '#e2e8f0')),
                  ('GRID',(0,0),(-1,-1),0.3,colors.grey),('VALIGN',(0,0),(-1,-1),'TOP'),
@@ -58,6 +60,8 @@ def render_preparation(order,info,lines,picks):
     asked = sum(line.quantidade for line in lines)
     prepared = sum(totals.values())
     subtitle = [order.ddn_label, order.reference, f'Cliente: {info.customer}']
+    if getattr(order,'customer_reference',None) and order.customer_reference!='Saída' and not order.customer_reference.startswith('SAÍDA-'):
+        subtitle.append(f'Encomenda: {order.customer_reference}')
     if info.loading_date:
         subtitle.append(f'Data de carregamento: {info.loading_date:%d/%m/%Y}')
     if info.carrier:

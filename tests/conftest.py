@@ -85,3 +85,12 @@ def confirm_reviewed_receipt(db, actor, receipt_id, version, choices=None, **opt
             if all(not row.get('choices') for row in plan):
                 options['preview_digest'] = commercial.reviewed_plan_digest(plan)
     return receiving.confirm_receipt(db, actor, receipt_id, version, choices, **options)
+
+
+def confirm_reviewed_preparation(db, actor, ident):
+    """Submit the reviewed selection in the existing commercial fixtures."""
+    from iberbag import dispatching
+    from iberbag.database import DispatchOrder
+    order = db.get(DispatchOrder, ident)
+    digest = dispatching.preparation_digest(db,order) if order else None
+    return dispatching.confirm_preparation(db,actor,ident,preview_digest=digest)

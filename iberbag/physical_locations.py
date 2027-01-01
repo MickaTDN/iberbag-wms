@@ -335,6 +335,10 @@ def validate_shared_snapshot(data):
                 if len(goods)!=1 or goods[0]['id']!=state['stock_id'] or goods[0]['context_id']!=state['context_id']:invalid()
             elif state['state'] in ('pending_putaway','pending_transfer','awaiting_collection') and goods:invalid()
             if state['state']=='pending_putaway':
+                if state['source_kind']=='iberbag_allocation':
+                    if state['context_id']!=1 or state['stock_id'] is not None:invalid()
+                    # The allocation replay checks the matching shared-rack ledger and balance.
+                    continue
                 if state['source_kind']=='iberbag_container':
                     moves=[r for r in data.get('iberbag_container_movements',[]) if
                            r['pallet_id']==state['source_id'] and r['context_id']==state['context_id']
@@ -349,6 +353,12 @@ def validate_shared_snapshot(data):
                 pending=next((r for r in data['putaways'] if r['id']==state['source_id'] and r['context_id']==state['context_id']),None)
                 if not pending or pending['status']!='draft' or pending['local']!=master['label'] or pending['quantidade']!=1 or pending['stacked']:invalid()
             if state['state']=='awaiting_collection':
+                if state['source_kind']=='dispatch_revision':
+                    addition=next((r for r in data.get('iberbag_dispatch_moves',[]) if
+                        r['id']==state['source_id'] and r['context_id']==state['context_id'] and r['kind']=='add'),None)
+                    if not addition or addition['location']!=master['label'] or addition['stock_id']!=state['stock_id']:
+                        invalid()
+                    continue
                 order=next((r for r in data['dispatch_orders'] if r['id']==state['source_id'] and r['context_id']==state['context_id']),None)
                 if not order or order['status']!='confirmed' or not order['office'] or any(r['order_id']==order['id'] for r in data['preparation_completions']+data['preparation_compensations']):invalid()
 

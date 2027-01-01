@@ -248,7 +248,7 @@ def test_stacked_restricted_runtime_sql_guards_context_permissions_and_csrf(rest
 
 def test_stacked_restricted_runtime_rejects_cross_type_pick_and_adjustment(restricted_web):
     app,owner,runtime,role,u,tokens=restricted_web;actor=u['admin'][0];_,line=receive(owner,actor,2);place(owner,actor,line,2,True)
-    order=prep(runtime,actor,1,False)
+    order=prep(runtime,actor,1,False,loading_date=date(2027,4,5))
     with Session(runtime) as db:
         dl=d.lines(db,order)[0];stock=db.scalar(select(m.Stock));load=db.scalar(select(m.Carga))
         with pytest.raises(DBAPIError):
@@ -291,7 +291,7 @@ def test_stacked_upgrade18_encrypted_backup_restore_and_historical_documents(pg_
     with engine.connect() as conn:before=transfer.inventory(transfer.read_data(conn))
     folder=tmp_path/'before19';backup.backup(engine,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)
     assert backup.restore(restored,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0030'
+    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0037'
     with engine.connect() as conn:
         assert transfer.inventory(transfer.read_data(conn))==before
         assert conn.scalar(text('SELECT quantidade FROM stock'))==7 and conn.scalar(text('SELECT stacked FROM stock')) is False

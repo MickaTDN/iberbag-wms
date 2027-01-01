@@ -204,6 +204,9 @@ def test_every_post_rejects_bad_csrf_without_waiting_for_lock(restricted_web):
                 return client.post(path,data=dict(data,request_key=secrets.token_hex(16),
                     sha256='0'*64, evidence='Fictícia'),files={'excel':('fiction.xlsx',b'FICTITIOUS')},
                     follow_redirects=False)
+            if path == '/dispatches/1/mercadona/review-excel':
+                return client.post(path,data=dict(data,request_key=secrets.token_hex(16),version=1),
+                    files={'excel':('fiction.xlsx',b'FICTITIOUS')},follow_redirects=False)
             if path in ('/valmet/imports/upload','/nkt/receivings/upload','/cosmopak/receptions/upload','/cosmopak/opening-stock/preview','/cosmopak/packings/upload','/dispatches/mercadona/import'):
                 return client.post(path,data=dict(data,request_key=secrets.token_hex(16)),files={'excel':('fiction.xlsx',b'FICTITIOUS; must not reach Excel parser')},follow_redirects=False)
             return client.post(path,data=data,follow_redirects=False)

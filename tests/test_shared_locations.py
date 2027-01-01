@@ -1,6 +1,7 @@
 """Common physical rack, fictitious goods, original owner-scoped services."""
 import secrets
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from threading import Barrier
 import pytest
 from sqlalchemy import select,func,text
@@ -8,12 +9,13 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import DBAPIError
 from fastapi.testclient import TestClient
 from iberbag import database as m,physical_locations as p,receiving as r,dispatching as d,commercial as c,transferring as t,inventorying as i
+from iberbag import dispatch_numbering, iberbag_loading
 from test_receiving import warehouse
 from test_transfer import pg_databases,docker_client
 from test_ddn_contexts import scoped
 from test_security_regressions import restricted_web
 from conftest import BACKUP_PASSWORD
-from conftest import confirm_reviewed_receipt
+from conftest import confirm_reviewed_preparation, confirm_reviewed_receipt
 
 
 def activate(engine,actor,code='A101'):
@@ -48,8 +50,21 @@ def put(engine,actor,line,ctx=1,local='A101'):
 
 def prepare(engine,actor,ctx=1):
     with scoped(engine,ctx) as db:
-        ident=c.save_preparation(db,actor,secrets.token_hex(16),'ENCOMENDA FICTÍCIA','CLIENTE FICTÍCIO','normal',[('LOT','1','',False)])
-        d.review_preparation(db,actor,ident,1);d.confirm_preparation(db,actor,ident);return ident
+        deadline=date(2027,3,4) if ctx==1 else None
+        ident=c.save_preparation(db,actor,secrets.token_hex(16),'ENCOMENDA FICTÍCIA','CLIENTE FICTÍCIO','normal',
+                                 [('LOT','1','',False)],loading_date=deadline)
+        d.review_preparation(db,actor,ident,1)
+        confirm_reviewed_preparation(db,actor,ident)
+        return ident
+
+
+def complete(db,actor,order,reason,key):
+    current=iberbag_loading.state(db,order)
+    if current is None:
+        return i.close_preparation(db,actor,order,reason)
+    for pick in d.picks(db,order):
+        iberbag_loading.collect_pick(db,actor,order,pick.id,reason)
+    return iberbag_loading.loading_action(db,actor,order,current.id,key,'loaded',reason,physical=True)
 
 
 def test_shared_activation_is_opt_in_one_identity_and_preserves_claim_ids(warehouse):
@@ -98,13 +113,15 @@ def test_shared_accounting_dispatch_does_not_release_then_physical_completion_al
         assert p.common_state(db,'A101')['state']=='awaiting_collection'
         document=db.get(m.DispatchDocument,order).pdf
     with pytest.raises(r.ReceivingError):hold(engine,actor,second,3)
+    key=secrets.token_hex(16)
+    reason='Conferência física: palete retirada, posição vazia'
     with scoped(engine) as db:
         with pytest.raises(r.ReceivingError):i.close_preparation(db,u['operador'][0],order,'Sem autorização')
-        i.close_preparation(db,actor,order,'Conferência física: palete retirada, posição vazia')
+        completed=complete(db,actor,order,reason,key)
         assert p.common_state(db,'A101')['state']=='free'
     put(engine,actor,second,3)
     with scoped(engine) as db:
-        i.close_preparation(db,actor,order,'Repetição da prova')
+        assert complete(db,actor,order,reason,key)==completed
         assert p.common_state(db,'A101')['context_id']==3
         assert db.get(m.DispatchDocument,order).pdf==document
     with scoped(engine,3) as db:assert db.scalar(select(m.Stock.quantidade))==1
@@ -227,8 +244,10 @@ def test_shared_migration19_and_encrypted_restore_preserve_history_and_pending_o
     with engine.connect() as conn:before=transfer.inventory(transfer.read_data(conn))
     folder=tmp_path/'before20';backup.backup(engine,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)
     assert backup.restore(verified,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0030'
+    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0037'
     with engine.connect() as conn:assert transfer.inventory(transfer.read_data(conn))==before
+    with scoped(engine) as db:
+        dispatch_numbering.initialize(db,actor,m.now_utc().year,1,'Sequência sintética dos testes')
     activate(engine,actor);activate(engine,actor,'A102');logistics_fixture(engine)
     order=prepare(engine,actor);other=receive(engine,actor,3);pending=hold(engine,actor,other,3,'A102')
     with scoped(engine) as db:
@@ -246,7 +265,8 @@ def test_shared_migration19_and_encrypted_restore_preserve_history_and_pending_o
     with scoped(target) as db:
         assert db.get(m.DispatchDocument,order).pdf==original
         assert p.common_state(db,'A101')['state']=='awaiting_collection'
-        i.close_preparation(db,actor,order,'Recolha física confirmada após restauro')
+        complete(db,actor,order,'Recolha física confirmada após restauro',secrets.token_hex(16))
+        assert p.common_state(db,'A101')['state']=='free'
     with scoped(target,3) as db:
         r.confirm_putaway(db,actor,pending);assert p.common_state(db,'A102')['state']=='occupied'
 
@@ -265,7 +285,7 @@ def test_shared_inventory_compensation_keeps_physical_position_and_original_pdf(
 def test_shared_completed_order_replay_cannot_release_another_pallet(warehouse):
     engine,u=warehouse;actor=u['admin'][0];activate(engine,actor);logistics_fixture(engine)
     one=receive(engine,actor);put(engine,actor,one);order=prepare(engine,actor)
-    with scoped(engine) as db:i.close_preparation(db,actor,order,'Posição efetivamente livre')
+    with scoped(engine) as db:complete(db,actor,order,'Posição efetivamente livre',secrets.token_hex(16))
     two=receive(engine,actor,3);put(engine,actor,two,3)
     with scoped(engine) as db:
         d.confirm_preparation(db,actor,order)
@@ -307,12 +327,14 @@ def test_shared_runtime_concurrent_assignment_and_physical_release_rollback(rest
     def fail(session):raise RuntimeError('Falha fictícia antes do commit')
     with scoped(runtime,winner) as db:
         event.listen(db,'before_commit',fail)
-        with pytest.raises(RuntimeError):i.close_preparation(db,actor,order,'Prova física fictícia de recolha')
+        with pytest.raises(RuntimeError):complete(db,actor,order,'Prova física fictícia de recolha',secrets.token_hex(16))
     with scoped(runtime,winner) as db:
         assert p.common_state(db,'A101')['state']=='awaiting_collection'
         assert db.get(m.PreparationCompletion,order) is None
+        if winner==1:
+            assert not iberbag_loading.collections(db,d.picks(db,order))
     with pytest.raises(r.ReceivingError):hold(runtime,actor,source[loser],loser)
-    with scoped(runtime,winner) as db:i.close_preparation(db,actor,order,'Recolha física comprovada')
+    with scoped(runtime,winner) as db:complete(db,actor,order,'Recolha física comprovada',secrets.token_hex(16))
     put(runtime,actor,source[loser],loser)
     with scoped(runtime,loser) as db:assert p.common_state(db,'A101')['context_id']==loser
 

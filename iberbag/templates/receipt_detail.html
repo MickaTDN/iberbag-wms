@@ -19,7 +19,7 @@
 <input type="hidden" name="choose_line" value="{{ choice_conflict.line.id }}">
 <label>{{ choice_conflict.line.artigo }} / {{ choice_conflict.line.lote }} · {{ choice_conflict.quantidade }} por atribuir
 <select name="pending_selection" required><option value="">Selecionar encomenda</option>
-{% for order in choice_conflict.choices if order.eligible %}<option value="{{ order.id }}.{{ order.line_id }}">#{{ order.id }} · {{ order.reference }} · {{ order.customer }} {{ order.destination }} · {{ order.date or 'Data por confirmar' }} · {{ order.lot or 'Só artigo' }} · {{ order.balance }} pendentes</option>{% endfor %}
+{% for order in choice_conflict.choices if order.eligible %}<option value="{{ order.id }}.{{ order.line_id }}.{{ order.pending_id }}">#{{ order.id }} · {{ order.reference }} · {{ order.customer }} {{ order.destination }} · {{ order.date or 'Data por confirmar' }} · {{ order.lot or 'Só artigo' }} · {{ order.balance }} pendentes</option>{% endfor %}
 </select></label>
 {% endif %}
 {% else %}
@@ -52,6 +52,12 @@
 {% if corrections %}<section class="panel"><h2>Revisões e ocorrências</h2>
 {% for correction in corrections %}<p id="correction-{{ correction.id }}">{% if correction.revision %}<a href="/receipts/{{ receipt.id }}/correction/{{ correction.revision }}/document.pdf">PDF revisão {{ correction.revision }}</a>{% else %}Ocorrência #{{ correction.id }} · {{ 'Reconciliada' if correction.id in resolved else blocked_reasons[correction.id] }}{% endif %} · {{ correction.created_at|pt_datetime }} · {{ correction.reason }}</p>
 {% if correction.kind == 'occurrence' and correction.id not in resolved and user.role == 'admin' %}
+{% if phase_two_b %}<p>
+{% for allocation,pending,line,order,info,received,header in allocations if received.id==correction.line_id %}
+<a href="/pending/allocations/{{ allocation.id }}">Conferir atribuição #{{ allocation.id }}</a>
+{% endfor %}
+{% if correction.stock_id %}<a href="/pending/proof/receipt/{{ correction.id }}">Conferir material descontado</a>{% endif %}
+</p>{% endif %}
 <form method="post" action="/receipts/{{ receipt.id }}/occurrences/{{ correction.id }}/resolve">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}">
 <label>Inventário aprovado após a ocorrência (n.º) <input name="inventory_id" type="number" min="1" required></label>

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block crumb %}Saídas / Numeração anual{% endblock %}
+{% block content %}
+<h1>Numeração anual de saídas Iberbag</h1>
+<p>Indicar o primeiro número autorizado do ano de emissão. As referências já emitidas ficam no histórico.</p>
+{% if seeds %}<ul>{% for seed in seeds %}<li>{{ seed.year }} · Início {{ seed.first_number }} · {{ seed.reason }}</li>{% endfor %}</ul>{% endif %}
+<form method="post" action="/dispatches/numbering">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}">
+<label>Ano <input type="number" name="year" min="2000" max="9999" value="{{ year }}" required></label>
+<label>Primeiro número autorizado <input type="number" name="first_number" min="1" max="999" required></label>
+<label>Motivo <input name="reason" maxlength="2000" required></label><button class="btn">Inicializar sequência</button>
+</form>
+<p><a href="/dispatches">Voltar às saídas</a></p>
+{% endblock %}

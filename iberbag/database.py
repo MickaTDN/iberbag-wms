@@ -522,12 +522,123 @@ class CommercialPreparation(Scoped, Base):
 
 class CustomerPending(Scoped, Base):
     __tablename__ = 'customer_pending'
+    __mapper_args__ = {'eager_defaults': False}
     id: Mapped[int] = mapped_column(primary_key=True)
-    line_id: Mapped[int] = mapped_column(ForeignKey('dispatch_lines.id'), unique=True, nullable=False)
+    line_id: Mapped[int] = mapped_column(ForeignKey('dispatch_lines.id'), nullable=False)
+    revision_move_id: Mapped[int | None] = mapped_column(ForeignKey('iberbag_dispatch_moves.id'),
+                                                         deferred=True, server_default=FetchedValue())
     quantidade: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False, index=True)
     actor: Mapped[str] = mapped_column(String(60), nullable=False)
     __table_args__ = (CheckConstraint('quantidade > 0', name='customer_pending_positive'),)
+
+
+class IberbagDispatchRevision(Scoped, Base):
+    __tablename__ = 'iberbag_dispatch_revisions'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey('dispatch_orders.id'), nullable=False, index=True)
+    previous_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    legacy_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    stage: Mapped[str] = mapped_column(String(12), nullable=False)
+    number: Mapped[int | None] = mapped_column(Integer)
+    request_key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    command: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    pdf: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    __table_args__ = (UniqueConstraint('order_id','previous_id'), UniqueConstraint('order_id','number'))
+
+
+class IberbagDispatchMove(Scoped, Base):
+    __tablename__ = 'iberbag_dispatch_moves'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    revision_id: Mapped[int] = mapped_column(ForeignKey('iberbag_dispatch_revisions.id'), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    group_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    line_id: Mapped[int] = mapped_column(ForeignKey('dispatch_lines.id'), nullable=False)
+    stock_id: Mapped[int] = mapped_column(ForeignKey('stock.id'), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    lot: Mapped[str] = mapped_column(String(120), nullable=False)
+    load: Mapped[str] = mapped_column(String(120), nullable=False)
+    location: Mapped[str] = mapped_column(String(120), nullable=False)
+    credit_stock_id: Mapped[int | None] = mapped_column(ForeignKey('stock.id'))
+    observed_location: Mapped[str] = mapped_column(String(120), nullable=False)
+    collected: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    outcome: Mapped[str] = mapped_column(String(12), nullable=False)
+    pending_lot: Mapped[str | None] = mapped_column(String(120))
+    incident_id: Mapped[int | None] = mapped_column(ForeignKey('stock_incidents.id'))
+    report_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class IberbagDispatchSeed(Scoped, Base):
+    __tablename__ = 'iberbag_dispatch_seeds'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    year: Mapped[int] = mapped_column(Integer, nullable=False)
+    first_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class IberbagDispatchNumber(Scoped, Base):
+    __tablename__ = 'iberbag_dispatch_numbers'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey('dispatch_orders.id'), nullable=False)
+    year: Mapped[int] = mapped_column(Integer, nullable=False)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    reference: Mapped[str] = mapped_column(String(8), nullable=False)
+    customer_reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class IberbagPendingDecision(Scoped, Base):
+    __tablename__ = 'iberbag_pending_decisions'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pending_id: Mapped[int] = mapped_column(ForeignKey('customer_pending.id'), nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    loading_date: Mapped[date | None] = mapped_column(Date)
+    request_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class IberbagLoadingEvent(Scoped, Base):
+    __tablename__ = 'iberbag_loading_events'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey('dispatch_orders.id'), nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class IberbagPickProof(Scoped, Base):
+    __tablename__ = 'iberbag_pick_proofs'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    incident_id: Mapped[int] = mapped_column(ForeignKey('stock_incidents.id'), nullable=False)
+    position_clock: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    document_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class IberbagPickCollection(Scoped, Base):
+    __tablename__ = 'iberbag_pick_collections'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pick_id: Mapped[int] = mapped_column(ForeignKey('dispatch_picks.id'), nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 class PendingAllocation(Scoped, Base):
@@ -550,6 +661,49 @@ class AllocationCollection(Scoped, Base):
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     actor: Mapped[str] = mapped_column(String(60), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
+
+
+class IberbagAllocationEvent(Scoped, Base):
+    """Commercial allocation history, separate from available stock and its movements."""
+    __tablename__ = 'iberbag_allocation_events'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    allocation_id: Mapped[int] = mapped_column(ForeignKey('pending_allocations.id'), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    source_pending: Mapped[int | None] = mapped_column(ForeignKey('customer_pending.id'))
+    target_pending: Mapped[int | None] = mapped_column(ForeignKey('customer_pending.id'))
+    source: Mapped[str] = mapped_column(String(120), nullable=False)
+    destination: Mapped[str] = mapped_column(String(120), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    occurrence_id: Mapped[int | None] = mapped_column(ForeignKey('receipt_corrections.id'), unique=True)
+    credited_stock_id: Mapped[int | None] = mapped_column(ForeignKey('stock.id'))
+    credit_before: Mapped[int | None] = mapped_column(Integer)
+    previous_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_clock: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    target_clock: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    request_key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    reviewed_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class IberbagDiscountProof(Scoped, Base):
+    """Specific proof for already discounted material, without any stock credit."""
+    __tablename__ = 'iberbag_discount_proofs'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    occurrence_id: Mapped[int | None] = mapped_column(ForeignKey('receipt_corrections.id'), unique=True)
+    incident_id: Mapped[int | None] = mapped_column(ForeignKey('stock_incidents.id'), unique=True)
+    pick_id: Mapped[int] = mapped_column(ForeignKey('dispatch_picks.id'), nullable=False, index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
+    position_clock: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    inherited_resolution: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('false'))
+    document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    reviewed_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 class ReceiptDocument(Scoped, Base):

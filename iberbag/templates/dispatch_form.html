@@ -3,12 +3,19 @@
 <h1>{{ 'Editar saída' if order else ('Mercadona' if channel=='mercadona' else 'Nova saída') }}</h1>
 {% if form_error %}<p role="alert" class="alert warning">{{ form_error }}</p>{% endif %}
 <p><a href="/dispatches/new">Saída normal</a> · <a href="/dispatches/new?channel=mercadona">Mercadona</a></p>
-{% if channel=='mercadona' and not order %}
-<form method="post" action="/dispatches/mercadona/import" enctype="multipart/form-data">
+{% if channel=='mercadona' and (not order or mercadona_draft_revision) %}
+<form method="post" action="{{ '/dispatches/' ~ order.id ~ '/mercadona/review-excel' if order else '/dispatches/mercadona/import' }}" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><input type="hidden" name="request_key" value="{{ request_key }}">
+{% if order %}<input type="hidden" name="version" value="{{ order.version }}">{% endif %}
 <label>Importar Excel <input type="file" name="excel" accept=".xlsx,.xlsm" required></label>
 <button class="btn btn-small" type="submit">Carregar tabela</button>
 </form>
+{% endif %}
+{% if excel_changes is defined %}
+<h2>Diferenças no Excel</h2>
+{% if excel_changes %}<table><thead><tr><th>Lote</th><th>Destino</th><th>Antes</th><th>Novo</th></tr></thead><tbody>
+{% for lot,dest,old,new in excel_changes %}<tr><td>{{ lot }}</td><td>{{ dest }}</td><td>{{ old }}</td><td>{{ new }}</td></tr>{% endfor %}
+</tbody></table>{% else %}<p>As quantidades do rascunho coincidem com o Excel.</p>{% endif %}
 {% endif %}
 <form method="post" action="/dispatches/save" class="panel" id="dispatch-form">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="context_id" value="{{ active_context_id }}"><input type="hidden" name="request_key" value="{{ request_key }}">

@@ -55,8 +55,8 @@ def pending_choices(value):
     choices = []
     for token in value.split(','):
         fields = token.strip().split('.')
-        if len(fields) not in (1,2):
-            raise service.ReceivingError('Indicar encomendas ou encomenda.linha, separadas por vírgulas.',400)
+        if len(fields) not in (1,2,3):
+            raise service.ReceivingError('Indicar encomenda.linha.pendente, com escolhas separadas por vírgulas.',400)
         choices.append(integer(fields[0]) if len(fields)==1 else tuple(map(integer,fields)))
     return choices
 
@@ -230,10 +230,16 @@ def render_receipt_detail(request, db, user, sess, receipt_id, choices=None, int
                          .order_by(ReceiptCorrection.id.desc())).all() if revisions.available(db) else []
     from .database import PhysicalLocationState
     resolved, stale_tasks = set(), []
+    from .iberbag_allocations import available as allocation_proofs
+    phase_two_b = allocation_proofs(db)
     if revisions.reconciliation_available(db):
         book = revisions.resolution_table(db)
         resolved = set(db.scalars(select(book.occurrence_id).join(ReceiptCorrection).where(
             ReceiptCorrection.receipt_id == receipt.id)))
+        if phase_two_b:
+            open_ids = set(db.scalars(revisions.open_occurrences(db).where(
+                ReceiptCorrection.__table__.c.receipt_id == receipt.id)))
+            resolved.update(event.id for event in history if event.kind=='occurrence' and event.id not in open_ids)
         current = revisions.latest(db, receipt.id) if user.role == 'admin' else None
         if current:
             stale_tasks = db.scalars(select(Putaway).join(ReceiptLine).join(PhysicalLocationState,
@@ -249,6 +255,7 @@ def render_receipt_detail(request, db, user, sess, receipt_id, choices=None, int
                       receipt.status == 'draft' and not conflict and not preview_error else None)
     return render(request, 'receipt_detail.html', context(request, user, sess, receipt=receipt,
         resolved=resolved, stale_tasks=stale_tasks, can_edit=can_edit, office_intervention=can_edit and receipt.created_by != user.id,
+        phase_two_b=phase_two_b,
         choice_conflict=conflict, preview_digest=preview_digest,
         submitted_choices=submitted_choices, intervention=intervention,
         corrections=history, effective={line.id: revisions.effective_quantity(db,line) for line in lines},

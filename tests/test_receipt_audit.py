@@ -16,6 +16,7 @@ from test_transfer import pg_databases
 from test_security_regressions import restricted_web
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_occurrence_excludes_only_affected_stock_from_fifo(restricted_web):
     _, _, engine, _, users, _ = restricted_web
     admin, operator = users['admin'][0], users['operador'][0]
@@ -44,6 +45,9 @@ def test_occurrence_excludes_only_affected_stock_from_fifo(restricted_web):
         assert db.get(Stock, stock).quantidade == 2
 
 
+# Build the pre-stabilization surplus to exercise the correction floor itself.
+# On head the generic adjustment is already rejected before correction.
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_receipt_floor_includes_prior_allocations_after_inventory(restricted_web):
     _, _, engine, _, users, _ = restricted_web
     admin, operator = users['admin'][0], users['operador'][0]
@@ -203,6 +207,7 @@ def test_receipt_confirmation_and_edits_reject_a_different_administrator(restric
         assert not commercial.allocations(db, receipt)
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_two_administrators_cannot_confirm_competing_preparations(restricted_web):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -268,6 +273,7 @@ def test_preview_preserves_choices_and_refuses_a_stale_http_confirmation(restric
         assert db.get(Receipt, receipt).status == 'draft' and not commercial.allocations(db, receipt)
 
 
+@pytest.mark.parametrize("warehouse", ["ddn_0031"], indirect=True)
 def test_resolution_is_proven_idempotent_and_restored_with_remaining_hold(restricted_web, pg_databases, tmp_path):
     from conftest import BACKUP_PASSWORD
     from iberbag import backup, transfer
@@ -434,7 +440,7 @@ def test_migration_0028_reapplies_least_privilege_and_existing_holds(pg_database
             sql.Identifier(role), sql.Literal(password)).as_string())
     runtime = create_engine(owner.url.set(username=role, password=password))
     try:
-        assert apply_upgrade(owner, folder)['revision'] == 'ddn_0030'
+        assert apply_upgrade(owner, folder)['revision'] == 'ddn_0037'
         with owner.begin() as conn:
             assert transfer.archive_inventory(conn, original['inventory']) == original['inventory']
             grant_runtime(conn, role, True)

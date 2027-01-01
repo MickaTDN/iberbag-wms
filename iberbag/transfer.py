@@ -34,6 +34,7 @@ ALCOBRE_TABLES = {'alcobre_owners','alcobre_zones','alcobre_slots','alcobre_entr
 NKT_INVENTORY_TABLES = {'nkt_inventories','nkt_inventory_checks','nkt_inventory_reviews','nkt_inventory_incidents'}
 NKT_LOADING_TABLES = {'nkt_preparations','nkt_plan_revisions','nkt_operations','nkt_corrections','nkt_stock_events','nkt_documents'}
 IBERBAG_ALLOCATION_TABLES = {'iberbag_allocation_events', 'iberbag_discount_proofs'}
+IBERBAG_REVISION_TABLES = {'iberbag_dispatch_revisions', 'iberbag_dispatch_moves'}
 IBERBAG_DISPATCH_TABLES = {'iberbag_dispatch_seeds', 'iberbag_dispatch_numbers', 'iberbag_pending_decisions', 'iberbag_loading_events', 'iberbag_pick_collections', 'iberbag_pick_proofs'}
 RECEIPT_PROOF_TABLES = {'receipt_occurrence_proofs', 'receipt_putaway_replacements'}
 RECEIPT_RECONCILIATION_TABLES = {'receipt_occurrence_resolutions'}
@@ -82,7 +83,11 @@ def read_data(connection):
     names = set(inspector.get_table_names())
     expected = {t.name for t in TABLES}
     missing = expected - names
+    revision_books_missing = missing & IBERBAG_REVISION_TABLES
+    if revision_books_missing not in (set(), IBERBAG_REVISION_TABLES):
+        raise ValueError('Livro de revisão de saídas incompleto.')
     missing_legacy = missing - IBERBAG_ALLOCATION_TABLES - IBERBAG_DISPATCH_TABLES - RECEIPT_PROOF_TABLES - RECEIPT_RECONCILIATION_TABLES - RECEIPT_CORRECTION_TABLES - CONTAINER_TABLES - PACKING_TABLES - COSMO_TABLES - SHARED_TABLES - CONTEXT_TABLES - PHYSICAL_TABLES - NUMBER_TABLES - VALMET_TABLES - PLANNING_TABLES - SHIPPING_TABLES - CONTROL_TABLES - ROLL_TABLES - IMPORT_TABLES - NKT_TABLES - NKT_RECEIVING_TABLES - NKT_LOADING_TABLES - NKT_INVENTORY_TABLES - ALCOBRE_TABLES - ALCOBRE_DISPATCH_TABLES - ALCOBRE_INVENTORY_TABLES
+    missing_legacy -= IBERBAG_REVISION_TABLES
     if missing & IBERBAG_ALLOCATION_TABLES not in (set(), IBERBAG_ALLOCATION_TABLES):
         raise ValueError('Estrutura de atribuições e provas comerciais incompleta.')
     if missing & RECEIPT_CORRECTION_TABLES not in (set(), RECEIPT_CORRECTION_TABLES):
@@ -165,6 +170,11 @@ def read_data(connection):
         commercial_revisions = {'ddn_0023'}
     if 'alembic_version' in names:
         versions = frozenset(connection.execute(text('SELECT version_num FROM alembic_version')).scalars())
+        if REVISION in commercial_revisions:
+            commercial_revisions = (commercial_revisions - {REVISION}) | (
+                {'ddn_0035'} if revision_books_missing else {REVISION})
+        if ('ddn_0036' in versions) == bool(revision_books_missing):
+            raise ValueError('Revisão incompatível com o livro de revisão de saídas.')
         if missing & CONTEXT_TABLES:
             allowed = {frozenset({legacy_revision})}
             if legacy_revision == '0006':allowed.add(frozenset({'0007'}))
@@ -192,6 +202,8 @@ def read_data(connection):
         columns = {c['name'] for c in inspector.get_columns(table.name)}
         legacy_locations = table.name == 'locations' and legacy_revision in ('0001','0002','0003') and columns == set(table.columns.keys()) - {'active','context_id'}
         defaults={}
+        if table.name == 'customer_pending' and revision_books_missing:
+            defaults['revision_move_id']=None
         for field, value in STACKED_DEFAULTS.get(table.name, {}).items():
             if field not in columns:
                 if has_stacked:
@@ -247,11 +259,12 @@ def read_data(connection):
         if any(result[n] for n in PACKING_TABLES-{'physical_staging_areas'}):raise ValueError('Livros PACKING sem catálogo físico; não reconstruir presenças.')
         result['physical_staging_areas']=[dict(id=1,warehouse_id=1,label='Zona de preparação')]
     from .iberbag_loading import validate_snapshot as validate_iberbag_dispatch
-    complete_dispatch = 'alembic_version' in names and versions in (frozenset({'ddn_0032'}),frozenset({'ddn_0033'}),frozenset({'ddn_0034'}),frozenset({REVISION}))
+    complete_dispatch = 'alembic_version' in names and len(versions)==1 and bool(
+        versions & {'ddn_0032','ddn_0033','ddn_0034','ddn_0035',REVISION})
     validate_iberbag_dispatch(result, strict=complete_dispatch)
     from .iberbag_allocations import validate_snapshot as validate_allocations
     validate_allocations(result)
-    if 'alembic_version' in names and versions in (frozenset({'ddn_0033'}),frozenset({'ddn_0034'}),frozenset({REVISION})):
+    if complete_dispatch and 'ddn_0032' not in versions:
         from .commercial_history import validate_history
         validate_history(result)
     from .iberbag_discount_proofs import validate_snapshot as validate_discount_proofs
@@ -264,6 +277,8 @@ def read_data(connection):
     validate_cosmo(result)
     from .physical_locations import validate_shared_snapshot
     validate_shared_snapshot(result)
+    from .iberbag_revision_history import validate_snapshot as validate_revisions
+    validate_revisions(result)
     return result
 
 def initial_alcobre_catalogue(data):
@@ -316,7 +331,8 @@ def archive_inventory(connection, expected):
     # historical table digest. Never conceal pairs, new PDFs or typed preparations.
     pre_context_schema = not inspect(connection).has_table('storage_contexts')
     additive_defaults = {**STACKED_DEFAULTS, 'pending_allocations': {'correction_id': None}, 'commercial_preparations': {'carrier': None, 'loading_date': None},
-                         'receipt_lines': {'received_stacked': False}, 'cosmo_operations': {'resolved_lot': None}}
+                         'receipt_lines': {'received_stacked': False}, 'cosmo_operations': {'resolved_lot': None},
+                         'customer_pending': {'revision_move_id': None}}
     for name, defaults in additive_defaults.items():
         old = expected.get('tables', {}).get(name)
         if old and fingerprint(data[name]) != old['sha256']:
@@ -326,6 +342,10 @@ def archive_inventory(connection, expected):
                 if fingerprint(projected) == old['sha256'] or old_context_projection: data[name] = projected
     wanted = set(expected.get('tables', {}))
     current = {t.name for t in TABLES}
+    if not wanted & IBERBAG_REVISION_TABLES:
+        if any(data[name] for name in IBERBAG_REVISION_TABLES):
+            raise ValueError('Backup anterior não abrange o livro de revisão de saídas.')
+        current -= IBERBAG_REVISION_TABLES
     if not wanted & IBERBAG_ALLOCATION_TABLES:
         if any(data[name] for name in IBERBAG_ALLOCATION_TABLES):
             raise ValueError('Backup anterior não abrange o livro de atribuições Iberbag.')
@@ -507,7 +527,7 @@ def require_empty(connection):
 def apply(bundle, engine):
     require_test_target(engine)
     data, report = load_bundle(bundle)
-    if any(data[name] for name in IBERBAG_ALLOCATION_TABLES | IBERBAG_DISPATCH_TABLES | RECEIPT_PROOF_TABLES | RECEIPT_RECONCILIATION_TABLES | RECEIPT_CORRECTION_TABLES | CONTAINER_TABLES):
+    if any(data[name] for name in IBERBAG_REVISION_TABLES | IBERBAG_ALLOCATION_TABLES | IBERBAG_DISPATCH_TABLES | RECEIPT_PROOF_TABLES | RECEIPT_RECONCILIATION_TABLES | RECEIPT_CORRECTION_TABLES | CONTAINER_TABLES):
         raise ValueError('Usar um backup PostgreSQL verificado para o livro Iberbag de contentores.')
     if any(data[name] for name in (PACKING_TABLES-{'physical_staging_areas'}) | COSMO_TABLES | SHARED_TABLES | (VALMET_TABLES-{'valmet_owners'})|PLANNING_TABLES|SHIPPING_TABLES|CONTROL_TABLES|ROLL_TABLES|IMPORT_TABLES|(NKT_TABLES-{'nkt_owners'})|NKT_RECEIVING_TABLES|NKT_LOADING_TABLES|NKT_INVENTORY_TABLES|(ALCOBRE_TABLES-{'alcobre_owners','alcobre_zones'})|ALCOBRE_DISPATCH_TABLES|ALCOBRE_INVENTORY_TABLES):
         raise ValueError('Importação operacional Valmet não implementada. Usar backup/restauro PostgreSQL verificado.')

@@ -60,7 +60,7 @@ def test_legacy_dispatch_migrates_and_keeps_commitment_at_another_position(restr
         independent=put(db,operator,distinct)
     folder=tmp_path/'antes'
     verify_backup(owner,pg_databases,folder)
-    assert apply_upgrade(owner,folder)['revision']=='ddn_0035'
+    assert apply_upgrade(owner,folder)['revision']=='ddn_0036'
     assert apply_upgrade(owner,folder)['status']=='already_current'
     with owner.begin() as conn:
         grant_runtime(conn,role,True)
@@ -163,7 +163,7 @@ def test_verified_legacy_compensation_survives_upgrade_and_encrypted_restore(res
     approve(runtime,admin,inv,order)
     prior=tmp_path/'original'
     original=verify_backup(owner,pg_databases,prior)
-    assert apply_upgrade(owner,prior)['revision']=='ddn_0035'
+    assert apply_upgrade(owner,prior)['revision']=='ddn_0036'
     final=verify_backup(owner,pg_databases,tmp_path/'atualizado')
     assert original['inventory']==final['inventory']
     with Session(owner) as db:

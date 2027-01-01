@@ -224,6 +224,9 @@ def approve_inventory(db,actor,inventory_id,reason,compensate_order=None):
     if any((a,l,c,not kind) in negative for a,l,c,kind in positive):
         raise InventoryError('Conversão entre normais e sobrepostas bloqueada. Rever a identificação física, sem compensar tipos.')
     if compensate_order is not None:
+        from .iberbag_dispatch_revisions import latest
+        if latest(db,compensate_order):
+            raise InventoryError('Usar a revisão comercial da saída para comprovar o retorno.')
         from .dispatching import picks,lines
         order=db.get(DispatchOrder,compensate_order); doc=db.get(DispatchDocument,compensate_order)
         if not order or order.status!='confirmed' or not order.office or not doc: raise InventoryError('Sem documento/versões originais para reversão segura. Exige reconciliação.')
@@ -332,6 +335,9 @@ def report_shortage(db,actor,key,pick_id,qty,reason,observation=''):
     pick=db.get(DispatchPick,pick_id)
     if not pick: raise InventoryError('Grupo inexistente.',404)
     line=db.get(DispatchLine,pick.line_id); order=db.get(DispatchOrder,line.order_id)
+    from .iberbag_dispatch_revisions import latest
+    if latest(db,order.id):
+        raise InventoryError('A divergência exige a revisão atual da saída.')
     if order.status!='confirmed': raise InventoryError('Ocorrência pós-impressão exige preparação confirmada.')
     from .iberbag_loading import collections, state
     current = state(db,order.id)

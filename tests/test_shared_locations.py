@@ -244,7 +244,7 @@ def test_shared_migration19_and_encrypted_restore_preserve_history_and_pending_o
     with engine.connect() as conn:before=transfer.inventory(transfer.read_data(conn))
     folder=tmp_path/'before20';backup.backup(engine,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)
     assert backup.restore(verified,folder,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0035'
+    assert apply_upgrade(engine,folder)['revision']==REVISION=='ddn_0036'
     with engine.connect() as conn:assert transfer.inventory(transfer.read_data(conn))==before
     with scoped(engine) as db:
         dispatch_numbering.initialize(db,actor,m.now_utc().year,1,'Sequência sintética dos testes')

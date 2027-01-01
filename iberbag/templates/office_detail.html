@@ -2,6 +2,7 @@
 {% block content %}<h1>Preparação #{{ order.id }} · {{ order.reference }}</h1>
 {% if numbering_available and user.role=='admin' %}<p><a href="/dispatches/numbering">Configurar numeração anual</a></p>{% endif %}
 {% if form_error %}<p role="alert" class="alert error">{{ form_error }}</p>{% endif %}
+{% if can_revise and not compensation %}<p><a class="btn" href="/dispatches/{{ order.id }}/revision">Revisão e conferência da saída</a></p>{% endif %}
 {% if commercial %}<p>{{ commercial.customer }}{% if commercial.carrier %} · {{ commercial.carrier }}{% endif %}{% if commercial.loading_date %} · {{ commercial.loading_date.strftime('%d/%m/%Y') }}{% endif %} · <a href="/pending">Pendentes</a></p>{% endif %}
 <p>Estado: {{ {'draft':'Rascunho','confirmed':'Confirmada — stock descontado','cancelled':'Cancelada'}.get(order.status,order.status) }}</p>
 <section class="panel dispatch-summary"><div class="table-wrap"><table>

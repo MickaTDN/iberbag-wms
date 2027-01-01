@@ -42,5 +42,7 @@
   "migrations/versions/ddn_0034_iberbag_allocations.py": "b7bbfa27cfec2bbf8b00f5dc8913be2d9567e125f4a76e8ee199b08a17ff41e8",
   "migrations/versions/ddn_0034_iberbag_allocations.sql": "cf82a083970d546eb1179dc35ce3224e42a98e0c516fd5c342336c4faf250dbc",
   "migrations/versions/ddn_0035_iberbag_release_compensation.py": "67b64f0cba04cc3f8069902d0d1d71e13387f85e91cfb9a36a0b433e164cf978",
-  "migrations/versions/ddn_0035_iberbag_release_compensation.sql": "8f940c8856443456e904556e140aa647ed9eedeca7eaad6c4fe87bdf8fce001a"
+  "migrations/versions/ddn_0035_iberbag_release_compensation.sql": "8f940c8856443456e904556e140aa647ed9eedeca7eaad6c4fe87bdf8fce001a",
+  "migrations/versions/ddn_0036_iberbag_dispatch_revisions.py": "9fe551f8600cee903b34f702d1a38c67268cb35cd2e37284afab5ef3e54fd5ea",
+  "migrations/versions/ddn_0036_iberbag_dispatch_revisions.sql": "1cdba038432cc479be2b872b836525312e56437cb64b75b7318168e8e618e4df"
 }

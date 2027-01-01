@@ -26,7 +26,7 @@ def available(db):
         connection = db.connection()
         found = inspect(connection).has_table(IberbagAllocationEvent.__tablename__)
         if not found and inspect(connection).has_table('alembic_version') and db.scalar(text(
-            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0034','ddn_0035')"
+            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0034','ddn_0035','ddn_0036')"
         )):
             raise ReceivingError('A base está sem o livro obrigatório de atribuições físicas.', 503)
         db.info['iberbag_allocations_available'] = found
@@ -50,16 +50,18 @@ def item(db, allocation_id):
 def compatible(db, line, stacked):
     demands = commercial.pending_rows(db, include_date=True)
     decisions = iberbag_loading.pending_decisions(db, [pending.id for pending, *_ in demands])
+    revised_lots = commercial.revised_pending_lots(db, [pending.id for pending, *_ in demands])
     matches = []
     for pending, demand, order, info in demands:
         decision = decisions.get(pending.id)
-        if (demand.artigo != line.artigo or demand.lote not in ('', line.lote) or demand.stacked != stacked
+        lot=revised_lots.get(pending.id,demand.lote)
+        if (demand.artigo != line.artigo or lot not in ('', line.lote) or demand.stacked != stacked
                 or order.status != 'confirmed' or (decision and decision.kind == 'cancel')):
             continue
         balance = pending.quantidade - commercial.satisfied(db, pending.id)
         if balance > 0:
             matches.append(dict(id=pending.id, order=order.reference, customer=info.customer,
-                                lot=demand.lote, date=decision.loading_date if decision else info.loading_date,
+                                lot=lot, date=decision.loading_date if decision else info.loading_date,
                                 balance=balance, decision=decision.id if decision else None))
     return matches
 

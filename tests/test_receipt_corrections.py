@@ -328,7 +328,7 @@ def test_upgrade_preserves_old_receipt_and_encrypted_restore_reconciles_revision
     backup.backup(engine,pre,runner=docker_client,passphrase=BACKUP_PASSWORD)
     old_target=pg_databases(restricted=True)
     assert backup.restore(old_target,pre,runner=docker_client,passphrase=BACKUP_PASSWORD)['status']=='reconciled'
-    assert apply_upgrade(engine,pre)['revision']==REVISION=='ddn_0035'
+    assert apply_upgrade(engine,pre)['revision']==REVISION=='ddn_0036'
     with Session(engine) as db:
         assert db.get(ReceiptDocument,receipt).pdf==original
         assert revisions.version(db,receipt)==0

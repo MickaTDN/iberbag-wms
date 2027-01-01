@@ -17,7 +17,7 @@ def available(db):
         schema = inspect(db.connection())
         present = schema.has_table('iberbag_loading_events')
         if not present and schema.has_table('alembic_version') and db.scalar(text(
-            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0031','ddn_0032','ddn_0033','ddn_0034','ddn_0035')"
+            "SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0031','ddn_0032','ddn_0033','ddn_0034','ddn_0035','ddn_0036')"
         )):
             raise ReceivingError('A base está sem o livro obrigatório de saídas Iberbag.', 503)
         db.info['iberbag_loading'] = present
@@ -136,6 +136,9 @@ def collect_pick(db, actor, order_id, pick_id, reason):
         if (previous.actor_id,previous.reason)!=(actor.id,reason):
             raise ReceivingError('A recolha já tem outra prova registada.')
         return previous.id
+    from .iberbag_dispatch_revisions import latest
+    if latest(db,order_id):
+        raise ReceivingError('A recolha exige a revisão atual da saída.')
     if current.kind != 'confirmed' or db.get(PreparationCompensation, order.id):
         raise ReceivingError('A preparação não aceita novas recolhas.')
     require_clear_pick(db, pick)
@@ -171,6 +174,9 @@ def loading_action(db, actor, order_id, version, key, kind, reason, *, physical=
         if (retry.order_id,retry.kind,retry.reason,retry.actor_id)!=(order_id,kind,reason,actor.id):
             raise ReceivingError('A chave pertence a outro registo de carregamento.')
         return retry.id
+    from .iberbag_dispatch_revisions import latest
+    if latest(db,order_id):
+        raise ReceivingError('O carregamento exige a revisão atual da saída.')
     if current.id != version or db.get(PreparationCompensation,order_id):
         raise ReceivingError('O estado do carregamento mudou. Rever antes de continuar.')
     if kind=='reopened':
@@ -204,6 +210,9 @@ def open_incidents(db, plan):
 def verify_pick_incident(db, actor, order_id, incident_id, expected_clock, identity, reason):
     from .inventorying import clock
     from .physical_locations import common_state
+    from .iberbag_dispatch_revisions import latest
+    if latest(db,order_id):
+        raise ReceivingError('A conferência exige a revisão atual da saída.')
 
     current=state(db,order_id)
     if not current or current.kind!='confirmed' or db.get(PreparationCompensation,order_id):

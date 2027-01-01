@@ -14,7 +14,11 @@ IMMUTABLE = {'iberbag_container_receipts', 'iberbag_container_pallets', 'iberbag
 IMMUTABLE |= {'receipt_corrections', 'receipt_correction_documents', 'receipt_occurrence_proofs', 'receipt_putaway_replacements'}
 IMMUTABLE |= {'iberbag_dispatch_seeds', 'iberbag_dispatch_numbers', 'iberbag_pending_decisions', 'iberbag_loading_events', 'iberbag_pick_collections', 'iberbag_pick_proofs'}
 IBERBAG_PHASE_2B_BOOKS = {'iberbag_allocation_events', 'iberbag_discount_proofs'}
-IMMUTABLE |= IBERBAG_PHASE_2B_BOOKS
+IBERBAG_PHASE_2C_BOOKS = {'iberbag_dispatch_revisions', 'iberbag_dispatch_moves'}
+IMMUTABLE |= IBERBAG_PHASE_2B_BOOKS | IBERBAG_PHASE_2C_BOOKS
+RELEASED_COMPENSATION = 'ddn_iberbag_released_compensation(integer,text,text,text,text,boolean,integer,integer)'
+REVISION_FUNCTIONS = ('ddn_iberbag_revision_groups(integer)', 'ddn_iberbag_revision_open(integer)',
+                      'ddn_iberbag_revision_lot(text)')
 READ_ONLY = {'cosmo_packing_states','cosmo_packing_lines','cosmo_packing_picks','cosmo_packing_ledger','cosmo_packing_moves','physical_staging_areas','physical_staging_positions','physical_staging_events','cosmo_states','physical_location_state','alcobre_owners','nkt_owners','valmet_owners','valmet_positions','valmet_rolls','valmet_roll_states'}
 READ_ONLY.add('receipt_occurrence_resolutions')
 
@@ -51,10 +55,33 @@ def validate_runtime(connection, role=None):
             AND o.owner=:oid'''), {'oid':oid}):
         raise ValueError('Conta web não pode ser owner de objetos, mesmo fora do esquema corrente.')
     schema = connection.scalar(text('SELECT current_schema()'))
-    missing_new_book = IBERBAG_PHASE_2B_BOOKS - set(inspect(connection).get_table_names())
-    if missing_new_book and connection.scalar(text("SELECT count(*) FROM alembic_version WHERE version_num IN ('ddn_0034','ddn_0035')")):
-        raise ValueError('A base está sem os livros obrigatórios de reconciliação comercial.')
     quote = connection.dialect.identifier_preparer.quote
+    tables = set(inspect(connection).get_table_names())
+    versions = set(connection.execute(text('SELECT version_num FROM alembic_version')).scalars())
+    required = set()
+    functions = ()
+    if versions & {'ddn_0034','ddn_0035','ddn_0036'}:
+        required |= IBERBAG_PHASE_2B_BOOKS
+    if versions & {'ddn_0035','ddn_0036'}:
+        functions += (RELEASED_COMPENSATION,)
+    if 'ddn_0036' in versions:
+        required |= IBERBAG_PHASE_2C_BOOKS
+        functions += REVISION_FUNCTIONS
+    if required - tables:
+        raise ValueError('A base está sem os livros obrigatórios de reconciliação comercial.')
+    for table in sorted(required):
+        for privilege in ('SELECT', 'INSERT'):
+            if not connection.scalar(text('SELECT has_table_privilege(:r,:t,:p)'),
+                                     {'r':role,'t':f'{quote(schema)}.{quote(table)}','p':privilege}):
+                raise ValueError('Privilégios runtime incompletos. Reaplicar os grants em manutenção autorizada.')
+    for function in functions:
+        args={'r':role,'f':f'{quote(schema)}.{function}'}
+        permitted = connection.scalar(text("SELECT has_function_privilege(:r,to_regprocedure(:f),'EXECUTE')"),args)
+        if not permitted:
+            raise ValueError('Privilégios runtime incompletos. Reaplicar os grants em manutenção autorizada.')
+        if connection.scalar(text("SELECT has_function_privilege(:r,to_regprocedure(:f),'EXECUTE WITH GRANT OPTION')"),args):
+            raise ValueError('Conta web não pode delegar funções de reconciliação.')
+    missing_new_book = (IBERBAG_PHASE_2B_BOOKS | IBERBAG_PHASE_2C_BOOKS) - tables
     # Check effective privileges, including PUBLIC and grants external to this
     # tool. SQL triggers and restricted grants protect immutable history together.
     for table in sorted(IMMUTABLE - missing_new_book):
@@ -92,7 +119,7 @@ def grant_runtime(connection, role, apply=False):
                   f'REVOKE CREATE ON SCHEMA {q(schema)} FROM {q(role)}',
                   f'REVOKE ALL ON ALL TABLES IN SCHEMA {q(schema)} FROM {q(role)}',
                   f'REVOKE ALL ON ALL SEQUENCES IN SCHEMA {q(schema)} FROM {q(role)}']
-    missing_new_book = IBERBAG_PHASE_2B_BOOKS - set(inspect(connection).get_table_names())
+    missing_new_book = (IBERBAG_PHASE_2B_BOOKS | IBERBAG_PHASE_2C_BOOKS) - set(inspect(connection).get_table_names())
     for name in sorted(set(Base.metadata.tables) - missing_new_book):
         permissions = 'SELECT' if name in READ_ONLY else ('SELECT, INSERT' if name in IMMUTABLE else 'SELECT, INSERT, UPDATE, DELETE')
         statements.append(f'GRANT {permissions} ON {q(schema)}.{q(name)} TO {q(role)}')
@@ -110,7 +137,7 @@ def grant_runtime(connection, role, apply=False):
         statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.ddn_receipt_count_clock(integer,text,integer) TO {q(role)}')
     for function in ('ddn_iberbag_committed(text,text,text,boolean,integer)', 'ddn_iberbag_number_taken(text)',
                      'ddn_iberbag_pending_balance(integer,integer)', 'ddn_iberbag_allocation_positions(integer)',
-                     'ddn_iberbag_released_compensation(integer,text,text,text,text,boolean,integer,integer)'):
+                     RELEASED_COMPENSATION, *REVISION_FUNCTIONS):
         if connection.scalar(text("SELECT to_regprocedure(:function)"), {'function':function}):
             statements.append(f'GRANT EXECUTE ON FUNCTION {q(schema)}.{function} TO {q(role)}')
     if apply:

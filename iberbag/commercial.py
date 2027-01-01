@@ -122,6 +122,22 @@ def pending_rows(db, *, include_date=False):
         load_only(*columns, raiseload=True)).order_by(CustomerPending.created_at,CustomerPending.id)).all()
 
 
+def revised_pending_lots(db, pending_ids):
+    from sqlalchemy import inspect
+    from .database import IberbagDispatchMove
+
+    if not pending_ids:
+        return {}
+    if 'revised_pending_schema' not in db.info:
+        db.info['revised_pending_schema']=inspect(db.connection()).has_table(IberbagDispatchMove.__tablename__)
+    if not db.info['revised_pending_schema']:
+        return {}
+    return dict(db.execute(select(CustomerPending.id,IberbagDispatchMove.pending_lot).join(
+        IberbagDispatchMove,(IberbagDispatchMove.id==CustomerPending.revision_move_id)
+        & (IberbagDispatchMove.context_id==CustomerPending.context_id)).where(
+        CustomerPending.id.in_(pending_ids),IberbagDispatchMove.pending_lot.is_not(None))).all())
+
+
 def incoming_plan(db, receipt_id, choices=None, *, preview=True):
     """Keep the other contexts' workflow while enforcing Iberbag phase-one rules."""
     from .receiving import office_only, received_pairs
@@ -204,6 +220,7 @@ def office_incoming_plan(db, groups, choices=None, *, preview=True):
 
     rows = pending_rows(db, include_date=dated)
     decisions = pending_decisions(db, [pending.id for pending, *_ in rows])
+    revised_lots = revised_pending_lots(db, [pending.id for pending, *_ in rows])
     for pending, line, order, info in rows:
         decision = decisions.get(pending.id)
         if decision and decision.kind=='cancel':
@@ -211,7 +228,8 @@ def office_incoming_plan(db, groups, choices=None, *, preview=True):
         balance = pending.quantidade - satisfied(db, pending.id)
         if balance > 0:
             loading_date = decision.loading_date if decision else (info.loading_date if dated else None)
-            demands.append(dict(pending=pending, line=line, order=order, info=info, balance=balance, date=loading_date))
+            demands.append(dict(pending=pending, line=line, order=order, info=info, balance=balance,
+                                date=loading_date, lot=revised_lots.get(pending.id,line.lote)))
     result = []
     used = set()
     for received, left, stacked in groups:
@@ -219,25 +237,24 @@ def office_incoming_plan(db, groups, choices=None, *, preview=True):
         supplied = [supplied] if type(supplied) is int else list(supplied)
         while left:
             matching = [d for d in demands if d['balance'] > 0 and d['line'].stacked == stacked
-                        and (d['line'].lote == received.lote
-                             or (not d['line'].lote and d['line'].artigo == received.artigo))]
+                        and (d['lot'] == received.lote or (not d['lot'] and d['line'].artigo == received.artigo))]
             if any(d['line'].artigo != received.artigo for d in matching):
                 raise ReceivingError('Pendente com artigo/lote contraditório. Reconciliar a identidade.')
             if not matching:
                 result.append(dict(line=received, pending=None, order=None, customer='', destination='', quantidade=left))
                 break
             orders = {d['order'].id for d in matching}
-            broad_conflict = len({bool(d['line'].lote) for d in matching}) > 1 or any(not d['date'] for d in matching)
+            broad_conflict = len({bool(d['lot']) for d in matching}) > 1 or any(not d['date'] for d in matching)
             if broad_conflict:
                 eligible = orders
             else:
                 first_date = min(d['date'] for d in matching)
                 eligible = {d['order'].id for d in matching if d['date'] == first_date}
-            manual = len(eligible) > 1 or (broad_conflict and len({bool(d['line'].lote) for d in matching}) > 1)
+            manual = len(eligible) > 1 or (broad_conflict and len({bool(d['lot']) for d in matching}) > 1)
             if manual:
                 if preview and not supplied:
                     options = [dict(id=d['order'].id, reference=d['order'].reference, customer=d['info'].customer,
-                                    date=d['date'], lot=d['line'].lote, destination=d['line'].destination,
+                                    date=d['date'], lot=d['lot'], destination=d['line'].destination,
                                     line_id=d['line'].id,balance=d['balance'],
                                     eligible=d['order'].id in eligible) for d in matching]
                     result.append(dict(line=received, choices=options, quantidade=left))
@@ -249,7 +266,7 @@ def office_incoming_plan(db, groups, choices=None, *, preview=True):
                 )):
                     raise ReceivingError('Rever e selecionar administrativamente uma encomenda pendente elegível.')
                 used.add(received.id)
-                if selected_line is None and len({bool(d['line'].lote) for d in matching if d['order'].id == selected}) > 1:
+                if selected_line is None and len({bool(d['lot']) for d in matching if d['order'].id == selected}) > 1:
                     raise ReceivingError('Há linhas por artigo e por lote na mesma encomenda. Selecionar a linha explicitamente.')
             else:
                 selected = next(iter(eligible))

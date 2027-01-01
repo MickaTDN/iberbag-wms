@@ -1,5 +1,6 @@
 """Authenticated server-side FIFO order forms; no editable stock/carga selection."""
 import secrets
+import json
 from datetime import date
 from types import SimpleNamespace
 from fastapi import APIRouter, Depends, Request, HTTPException
@@ -7,11 +8,12 @@ from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 from .app import database, identity, render, context, redirect
 from .valmet_import_upload import upload_form
-from .receiving import office_only
+from .receiving import ReceivingError, office_only
 from .receiving_routes import receiving_form, form_actor, failure, integer
 from .database import DispatchOrder, DispatchDocument, PreparationCompletion, PreparationCompensation, Stock
 from . import dispatching as service
-from . import commercial, dispatch_numbering, iberbag_loading
+from . import commercial, dispatch_numbering, iberbag_loading, iberbag_dispatch_revisions as revisions
+from .database import IberbagDispatchRevision
 from .database import MercadonaDestination, CommercialPreparation, DispatchLine
 
 router = APIRouter()
@@ -209,6 +211,8 @@ def detail(ident: int, request: Request, db: Session = Depends(database)):
 
 def render_detail(request, db, user, sess, ident, error=None):
     order = visible(db, ident, user)
+    if revisions.latest(db,ident):
+        return redirect(f'/dispatches/{ident}/revision')
     lines = service.lines(db, ident)
     plan = service.picks(db,ident)
     loading = iberbag_loading.state(db,ident)
@@ -223,6 +227,7 @@ def render_detail(request, db, user, sess, ident, error=None):
         preparation_digest=service.preparation_digest(db,order) if iberbag_loading.available(db) else None,
         by_line={l.id: l for l in lines},
         available={l.id: service.availability(db, l.artigo, l.lote, l.stacked) for l in lines},
+        can_revise=bool(loading and order.office and revisions.available(db)),
         form_error=str(error) if error else None), status=error.status if error else 200)
 
 
@@ -257,14 +262,82 @@ def confirm(ident: int, request: Request, data: dict = Depends(receiving_form), 
 
 
 @router.get('/dispatches/{ident}/document.pdf')
-def document_pdf(ident: int, request: Request, db: Session = Depends(database)):
+def document_pdf(ident: int, request: Request, revision: int | None = None, db: Session = Depends(database)):
     from fastapi.responses import Response
     user, sess = identity(request,db)
     if not user: return redirect('/login')
     order = visible(db,ident,user)
     doc = db.get(DispatchDocument,ident)
     if order.status!='confirmed' or doc is None: raise HTTPException(404,'Documento não disponível para este pedido.')
-    return Response(doc.pdf,media_type='application/pdf',headers={'Content-Disposition':f'inline; filename="preparacao-{ident}.pdf"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+    if revision!=0 and revisions.available(db):
+        query=select(IberbagDispatchRevision).where(IberbagDispatchRevision.order_id==ident,
+            IberbagDispatchRevision.number.is_not(None))
+        if revision is not None:
+            query=query.where(IberbagDispatchRevision.number==revision)
+        current=db.scalar(query.order_by(IberbagDispatchRevision.number.desc()).limit(1))
+        if current:
+            doc=current
+    if revision not in (None,0) and isinstance(doc,DispatchDocument):
+        raise HTTPException(404,'Revisão do documento inexistente.')
+    suffix=f'-r{doc.number}' if isinstance(doc,IberbagDispatchRevision) else ''
+    return Response(doc.pdf,media_type='application/pdf',headers={'Content-Disposition':f'inline; filename="preparacao-{ident}{suffix}.pdf"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+
+
+def revision_page(request,db,user,sess,ident,plan=None,command=None):
+    view=plan['view'] if plan else revisions.describe(db,ident)
+    documents=db.scalars(select(IberbagDispatchRevision).where(IberbagDispatchRevision.order_id==ident,
+        IberbagDispatchRevision.number.is_not(None)).order_by(IberbagDispatchRevision.number.desc())).all()
+    return render(request,'dispatch_revision.html',context(request,user,sess,view=view,documents=documents,
+        plan=plan,command=command,key=secrets.token_hex(16)))
+
+
+@router.get('/dispatches/{ident}/revision')
+def revision_detail(ident: int, request: Request, db: Session = Depends(database)):
+    user,sess=identity(request,db)
+    if not user:
+        return redirect('/login')
+    visible(db,ident,user)
+    try:
+        return revision_page(request,db,user,sess,ident)
+    except ReceivingError as error:
+        return failure(request,user,sess,error)
+
+
+@router.post('/dispatches/{ident}/revision/review')
+def revision_review(ident: int,request: Request,data: dict=Depends(receiving_form),db: Session=Depends(database)):
+    user,sess=form_actor(request,db,data,require_admin=data.get('kind') in revisions.OFFICE)
+    visible(db,ident,user)
+    try:
+        group_fields=('quantity','location','outcome','evidence','pending_lot')
+        moves=[dict(group=name[5:],kind=value,**{field:data.get(f'{field}.{name[5:]}') for field in group_fields})
+               for name,value in data.items() if name.startswith('move.') and value]
+        additions=[dict(line=data.get(f'line.{i}'),lot=data.get(f'lot.{i}'),quantity=data.get(f'add.{i}'))
+                   for i in range(1,5) if data.get(f'add.{i}') or data.get(f'lot.{i}')]
+        command=revisions.normalize(data.get('kind'),data.get('reason'),data.get('physical')=='1',moves,additions)
+        plan=revisions.review(db,user,ident,command)
+        return revision_page(request,db,user,sess,ident,plan,json.dumps(command,ensure_ascii=False))
+    except ReceivingError as error:
+        return failure(request,user,sess,error)
+
+
+@router.post('/dispatches/{ident}/revision/confirm')
+def revision_confirm(ident: int,request: Request,data: dict=Depends(receiving_form),db: Session=Depends(database)):
+    user,sess=form_actor(request,db,data)
+    visible(db,ident,user)
+    try:
+        if data.get('accepted')!='1':
+            raise ReceivingError('A confirmação explícita da revisão é obrigatória.')
+        try:
+            raw=json.loads(data.get('command',''))
+            command=revisions.normalize(raw['kind'],raw['reason'],raw['physical'],raw['moves'],raw['additions'])
+        except (ValueError,TypeError,KeyError,AttributeError) as error:
+            raise ReceivingError('Comando de revisão inválido.',400) from error
+        if command['kind'] in revisions.OFFICE and user.role!='admin':
+            raise HTTPException(403,'Decisão reservada ao escritório Iberbag/Ovar.')
+        revisions.confirm(db,user.id,ident,data.get('key'),command,data.get('digest'))
+        return redirect(f'/dispatches/{ident}/revision')
+    except ReceivingError as error:
+        return failure(request,user,sess,error)
 
 
 @router.post('/dispatches/{ident}/cancel')

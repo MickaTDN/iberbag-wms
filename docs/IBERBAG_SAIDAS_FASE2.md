@@ -133,3 +133,33 @@ comprometido. Movimentos que impeçam demonstrar a origem exata conservam
 o bloqueio da compensação. Após a
 atualização, reaplicar os privilégios runtime com a conta de manutenção,
 incluindo a função de consulta da libertação comprovada.
+
+## Fase 2C — Revisões de saídas confirmadas
+
+Em Iberbag/Ovar, abrir **Revisão e conferência da saída** a partir da
+preparação confirmada. A pré-visualização identifica os grupos afetados,
+os acréscimos FIFO e a decisão sobre cada falta. Confirmar a revisão
+apresentada. Uma alteração entretanto exige nova conferência.
+
+- O operador comunica divergências e recolhe os restantes grupos. O
+  escritório regista a verificação de presença ou a decisão sobre a falta.
+- Para substituir, indicar o lote autorizado e a quantidade adicional na
+  mesma linha do pedido. A seleção respeita o tipo e o FIFO do lote eleito.
+- Na expedição parcial, escolher expressamente se cada falta é cancelada
+  ou permanece em Pendentes. Nesse caso, indicar o lote original, o lote
+  alternativo ou outro lote reconciliado do mesmo artigo, conforme decisão
+  da Iberbag. A linha da encomenda mantém o seu lote histórico.
+- No cancelamento, comprovar a presença na posição original dos grupos
+  ainda por recolher. Para grupos recolhidos, comprovar a arrumação antes
+  de os voltar a disponibilizar. Quando houver atribuições comerciais
+  ativas, reconciliá-las primeiro em Pendentes.
+- Concluir apenas com o material recolhido e com as ocorrências resolvidas.
+  Só o escritório pode reabrir um carregamento concluído, com motivo e
+  confirmação física de que o camião ainda não saiu.
+
+A revisão conserva a referência oficial e arquiva cada PDF A4 numerado.
+O PDF original permanece acessível no histórico. A revisão `ddn_0036`
+acrescenta os livros de decisões e movimentos. O backup e o restauro
+cifrado verificam a cadeia de revisões, os documentos, os pendentes e
+os eventos das estantes partilhadas. Reaplicar explicitamente os
+privilégios runtime após migrar, conforme o procedimento de manutenção.

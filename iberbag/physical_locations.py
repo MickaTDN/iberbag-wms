@@ -353,6 +353,12 @@ def validate_shared_snapshot(data):
                 pending=next((r for r in data['putaways'] if r['id']==state['source_id'] and r['context_id']==state['context_id']),None)
                 if not pending or pending['status']!='draft' or pending['local']!=master['label'] or pending['quantidade']!=1 or pending['stacked']:invalid()
             if state['state']=='awaiting_collection':
+                if state['source_kind']=='dispatch_revision':
+                    addition=next((r for r in data.get('iberbag_dispatch_moves',[]) if
+                        r['id']==state['source_id'] and r['context_id']==state['context_id'] and r['kind']=='add'),None)
+                    if not addition or addition['location']!=master['label'] or addition['stock_id']!=state['stock_id']:
+                        invalid()
+                    continue
                 order=next((r for r in data['dispatch_orders'] if r['id']==state['source_id'] and r['context_id']==state['context_id']),None)
                 if not order or order['status']!='confirmed' or not order['office'] or any(r['order_id']==order['id'] for r in data['preparation_completions']+data['preparation_compensations']):invalid()
 

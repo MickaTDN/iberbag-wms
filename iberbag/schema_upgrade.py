@@ -13,7 +13,7 @@ SUPPORTED_HEADS = {frozenset({v}) for v in ('0001','0002','0003','0004','0005','
 
 def heads(connection):
     values=frozenset(connection.execute(text('SELECT version_num FROM alembic_version')).scalars())
-    if values not in SUPPORTED_HEADS:
+    if values not in SUPPORTED_HEADS and values != frozenset({'ddn_0035'}):
         raise ValueError('Revisões desconhecidas ou combinação de heads inválida.')
     return values
 

@@ -30,12 +30,16 @@ def check_database_history(connection):
         'physical_location_access': 'context_id physical_id',
         'physical_sharing_reviews': 'id confirmed_at',
     }
-    if inspect(connection).has_table('iberbag_allocation_events'):
+    inspector=inspect(connection)
+    if inspector.has_table('iberbag_allocation_events'):
         fields.update(
             iberbag_allocation_events='kind credited_stock_id source quantity created_at',
             stock_transfers='source_stock_id status confirmed_at quantidade',
             receipt_corrections='stock_id kind quantity created_at',
         )
+    if inspector.has_table('iberbag_dispatch_revisions'):
+        fields.update(iberbag_dispatch_revisions='id order_id created_at',
+                      iberbag_dispatch_moves='revision_id kind line_id lot load')
     data = {}
     for name, names in fields.items():
         table = Base.metadata.tables[name]
@@ -83,11 +87,21 @@ def validate_commitments(data, orders, lines, picks):
         origin=received[alloc['receipt_line_id']]
         load=receipts[origin['receipt_id']]['code']
         historical[(origin['artigo'],origin['lote'],load,demand['stacked'])].append((None,alloc['created_at']))
+    revisions={row['id']:row for row in iberbag_rows(data,'iberbag_dispatch_revisions')}
+    for move in iberbag_rows(data,'iberbag_dispatch_moves'):
+        if move['kind']=='add':
+            line=lines[move['line_id']]
+            revised=revisions[move['revision_id']]
+            historical[(line['artigo'],move['lot'],move['load'],line['stacked'])].append(
+                (revised['order_id'],revised['created_at']))
 
     credits=defaultdict(list)
     for row in iberbag_rows(data,'stock_adjustments'):
         credits[row['inventory_id']].append(row)
     compensated=validated_compensations(data,orders,plan,credits)
+    if any(revision['order_id'] in compensated and revision['created_at']<=compensated[revision['order_id']]['created_at']
+           for revision in revisions.values()):
+        raise ValueError('Compensação legada incompatível com a revisão comercial da saída.')
     by_inventory={proof['inventory_id']:order for order,proof in compensated.items()}
     releases, reductions = release_movements(data)
     ineligible = {
